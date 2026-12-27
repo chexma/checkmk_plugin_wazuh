@@ -14,7 +14,8 @@ require_space() {
     }
 }
 
-require_no_other_cluster() { # OTHER PREFIX: both at once need too much
+require_no_other_cluster() { # OTHER PREFIX: both at once need about 9 GB of memory
+    [[ -z "${WAZUH_ALLOW_BOTH:-}" ]] || return 0
     [[ -z $(docker ps -q --filter "name=^$1-") ]] || {
         echo "$1 is still running, stop it first ($1.sh down)" >&2
         exit 1
@@ -23,7 +24,7 @@ require_no_other_cluster() { # OTHER PREFIX: both at once need too much
 
 start_watchdog() { # PREFIX: kill this cluster when the disk runs low
     (
-        while sleep 3 && ids=$(docker ps -q --filter "name=^$1-(master|worker|agent-[0-9]+)$") && [[ -n "$ids" ]]; do
+        while sleep 3 && ids=$(docker ps -q --filter "name=^$1-(master|worker|indexer|agent-[0-9]+)$") && [[ -n "$ids" ]]; do
             if (($(free_gb) < MIN_RUN_GB)); then
                 # shellcheck disable=SC2086
                 docker kill $ids
