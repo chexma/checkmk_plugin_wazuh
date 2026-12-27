@@ -1,11 +1,9 @@
-"""Check plugins: agent sections (built by the special agent from API responses) to results."""
+"""Check plugins, fed with what the special agent makes of the recorded answers."""
 
 import json
-from datetime import datetime
 
-import api_responses as api
 import pytest
-from cmk.agent_based.v2 import Metric, Result, Service, State
+from cmk.agent_based.v2 import Metric, Result, State
 from cmk_addons.plugins.wazuh.agent_based import (
     wazuh_agent,
     wazuh_agents,
@@ -15,481 +13,487 @@ from cmk_addons.plugins.wazuh.agent_based import (
     wazuh_daemon_stats,
     wazuh_logs,
     wazuh_manager,
+    wazuh_readiness,
     wazuh_ruleset,
     wazuh_sca,
     wazuh_syscheck,
     wazuh_tasks,
+    wazuh_tls,
 )
 
-NOW = datetime.fromisoformat("2021-05-28T13:11:33+00:00").timestamp()
+PIGGYBACK = ("--piggyback-all-agents", "--piggyback-sca", "--piggyback-syscheck")
+DAY = 86400.0
+
+
+def results(output):
+    return [r for r in output if isinstance(r, Result)]
+
+
+def metrics(output):
+    return {m.name: m.value for m in output if isinstance(m, Metric)}
+
+
+def worst(output):
+    return State.worst(*(r.state for r in results(output)))
+
+
+def text(output):
+    return "\n".join(r.details for r in results(output))
+
+
+def summary(output):
+    return ", ".join(r.summary for r in results(output) if r.summary)
 
 
 @pytest.fixture
-def section(run_output):
-    """Run an agent output function and parse the section with the plugin's parse function."""
+def section(run_agent):
+    """Section data as the check gets it: agent output through the parse function."""
 
-    def _section(parse, func, *args, **kwargs):
-        sections = run_output(func, *args, **kwargs)
-        ((_key, string_table),) = sections.items()
-        return parse(string_table)
+    def _get(major, name, host="", overrides=None):
+        data = run_agent(major, *PIGGYBACK, overrides=overrides)[host, f"wazuh_{name}"]
+        module = globals()[f"wazuh_{name}"]
+        parse = getattr(module, f"agent_section_wazuh_{name}").parse_function
+        return parse([[json.dumps(data)]])
 
-    return _section
-
-
-def _defaults(plugin):
-    return dict(plugin.check_default_parameters or {})
+    return _get
 
 
-def _state(results):
-    return State.worst(*(r.state for r in results if isinstance(r, Result)))
-
-
-def _summaries(results):
-    return [r.summary for r in results if isinstance(r, Result) and r.summary]
-
-
-def _metrics(results):
-    return {m.name: m.value for m in results if isinstance(m, Metric)}
-
-
-def _section_of(data):
-    return [[json.dumps(data)]]
-
-
-@pytest.mark.parametrize(
-    "parse",
-    [
-        wazuh_api.parse_wazuh_api,
-        wazuh_manager.parse_wazuh_manager,
-        wazuh_cluster.parse_wazuh_cluster,
-        wazuh_agents.parse_wazuh_agents,
-        wazuh_daemon_stats.parse_wazuh_daemon_stats,
-        wazuh_logs.parse_wazuh_logs,
-        wazuh_ruleset.parse_wazuh_ruleset,
-        wazuh_agents_outdated.parse_wazuh_agents_outdated,
-        wazuh_tasks.parse_wazuh_tasks,
-        wazuh_agent.parse_wazuh_agent,
-        wazuh_sca.parse_wazuh_sca,
-        wazuh_syscheck.parse_wazuh_syscheck,
-    ],
-)
-def test_parse_empty_or_broken(parse):
+@pytest.mark.parametrize("module", [wazuh_agent, wazuh_api, wazuh_daemon_stats, wazuh_tls])
+def test_parse_empty_or_broken(module):
+    name = module.__name__.rsplit(".", 1)[1]
+    parse = getattr(module, f"agent_section_{name}").parse_function
     assert parse([]) is None
-    assert parse([["{not json"]]) is None
+    assert parse([["{broken"]]) is None
 
 
 # ---------------------------------------------------------------- Wazuh API
 
 
-def test_api(agent, section):
-    sec = section(
-        wazuh_api.parse_wazuh_api, agent.output_api_section, api.API_INFO, api.MANAGER_INFO
-    )
-    assert list(wazuh_api.discover_wazuh_api(sec)) == [Service()]
-    results = list(wazuh_api.check_wazuh_api(sec))
-    assert _state(results) is State.OK
-    assert _summaries(results)[:2] == ["API v4.14.1, Manager vv4.14.1", "Host: wazuh"]
+@pytest.mark.parametrize("major", [4, 5])
+def test_api_ok(section, major):
+    out = list(wazuh_api.check_wazuh_api(section(major, "api")))
+    assert worst(out) is State.OK
+    assert f"Node: wazuh{major}-master" in text(out)
 
 
-# ---------------------------------------------------------------- Wazuh Manager
-
-
-def test_manager_all_required_running(agent, section):
-    sec = section(
-        wazuh_manager.parse_wazuh_manager, agent.output_manager_section, api.MANAGER_STATUS
-    )
-    results = list(
-        wazuh_manager.check_wazuh_manager(_defaults(wazuh_manager.check_plugin_wazuh_manager), sec)
-    )
-    assert _state(results) is State.OK
-    assert _summaries(results) == ["11 processes running"]
-
-
-def test_manager_required_stopped():
-    sec = {"wazuh-analysisd": "stopped", "wazuh-db": "running", "wazuh-maild": "stopped"}
-    results = list(
-        wazuh_manager.check_wazuh_manager(_defaults(wazuh_manager.check_plugin_wazuh_manager), sec)
-    )
-    assert _state(results) is State.CRIT
-    assert "Stopped required: wazuh-analysisd" in _summaries(results)
-
-
-def test_manager_custom_required_processes():
-    sec = {"wazuh-analysisd": "stopped", "wazuh-maild": "stopped"}
-    results = list(wazuh_manager.check_wazuh_manager({"required_processes": ["wazuh-maild"]}, sec))
-    assert "Stopped required: wazuh-maild" in _summaries(results)
-
-
-# ---------------------------------------------------------------- Wazuh Cluster
-
-
-def test_cluster_disabled(agent, section):
-    sec = section(
-        wazuh_cluster.parse_wazuh_cluster,
-        agent.output_cluster_section,
-        api.CLUSTER_STATUS_DISABLED,
-        None,
-        None,
-    )
-    results = list(wazuh_cluster.check_wazuh_cluster({"sync_status": "warn"}, sec))
-    assert _state(results) is State.OK
-    assert _summaries(results)[0] == "Cluster disabled (single-node mode)"
-
-
-def test_cluster_running_from_api(agent, section):
-    sec = section(
-        wazuh_cluster.parse_wazuh_cluster,
-        agent.output_cluster_section,
-        api.CLUSTER_STATUS,
-        api.CLUSTER_HEALTHCHECK,
-        api.CLUSTER_LOCAL_INFO,
-    )
-    results = list(wazuh_cluster.check_wazuh_cluster({"sync_status": "warn"}, sec))
-    # worker2 has an integrity sync in progress
-    assert _state(results) is State.WARN
-    assert _summaries(results)[:3] == [
-        "Cluster running",
-        "This node: master-node (master)",
-        "3 node(s) in cluster",
+def test_api_reports_failed_endpoints(section):
+    data = section(5, "api")
+    data["errors"] = [
+        {"endpoint": "/cluster/x/logs/summary", "error": "HTTP 403: Permission denied"},
+        {"endpoint": "/agents", "error": "HTTP 500: Internal"},
     ]
-    assert _metrics(results) == {"wazuh_cluster_nodes": 3, "wazuh_cluster_active_agents": 9}
+    out = list(wazuh_api.check_wazuh_api(data))
+    assert worst(out) is State.WARN
+    assert "2 queries failed" in summary(out)
+    assert "/cluster/x/logs/summary: HTTP 403: Permission denied" in text(out)
+    assert "/agents: HTTP 500: Internal" in text(out)
 
 
-CLUSTER_SECTION = {
-    "enabled": True,
-    "running": True,
-    "node_name": "master-node",
-    "node_type": "master",
-    "nodes": [
-        {"name": "master-node", "n_active_agents": 5},
-        {"name": "worker1", "n_active_agents": 3, "sync_integrity_free": False},
-    ],
-}
+# ---------------------------------------------------------------- Manager
+
+
+@pytest.mark.parametrize("major", [4, 5])
+def test_manager_ok(section, major):
+    assert worst(wazuh_manager.check_wazuh_manager({}, section(major, "manager"))) is State.OK
+
+
+@pytest.mark.parametrize("major", [4, 5])
+def test_manager_required_process_stopped(section, major):
+    data = section(major, "manager")
+    data["processes"]["wazuh-remoted"] = "stopped"
+    out = list(wazuh_manager.check_wazuh_manager({}, data))
+    assert worst(out) is State.CRIT
+    assert "wazuh-remoted (stopped)" in summary(out)
+
+
+def test_manager_optional_process_stopped(section):
+    data = section(5, "manager")
+    data["processes"]["wazuh-authd"] = "stopped"
+    out = list(wazuh_manager.check_wazuh_manager({}, data))
+    assert worst(out) is State.OK
+    assert "wazuh-authd" in text(out)
+
+
+def test_manager_saved_4x_rule_after_upgrade(section):
+    """A 0.0.5 rule lists processes that 5.0 no longer has."""
+    params = {
+        "required_processes": ["wazuh-analysisd", "wazuh-syscheckd", "wazuh-logcollector"],
+    }
+    out = list(wazuh_manager.check_wazuh_manager(params, section(5, "manager")))
+    assert worst(out) is State.OK
+    assert "wazuh-logcollector, wazuh-syscheckd" in text(out)
+
+    data = section(4, "manager")
+    del data["processes"]["wazuh-syscheckd"]
+    out = list(wazuh_manager.check_wazuh_manager(params, data))
+    assert worst(out) is State.CRIT
+    assert "wazuh-syscheckd (not reported)" in summary(out)
+
+
+def test_manager_rule_accepts_5x_names_and_reports_typos(section):
+    check = wazuh_manager.check_wazuh_manager
+    data = section(5, "manager")
+    assert worst(check({"required_processes": ["wazuh-manager-remoted"]}, data)) is State.OK
+    assert worst(check({"required_processes": ["wazuh-remotd"]}, data)) is State.CRIT
+
+
+# ---------------------------------------------------------------- Readiness
+
+
+def test_readiness_not_ready(section):
+    data = section(5, "readiness")
+    out = list(wazuh_readiness.check_wazuh_readiness({"state_not_ready": 1}, data))
+    assert worst(out) is State.WARN
+    assert "Not ready: wazuh-analysisd, wazuh-modulesd" in summary(out)
+    assert "ioc/url_full (failed)" in text(out)
+    assert worst(wazuh_readiness.check_wazuh_readiness({"state_not_ready": 0}, data)) is State.OK
+
+
+def test_readiness_all_ready():
+    data = {"wazuh-db": {"running": True, "ready": True, "reason": "", "not_ready": []}}
+    out = list(wazuh_readiness.check_wazuh_readiness({"state_not_ready": 1}, data))
+    assert worst(out) is State.OK
+    assert summary(out) == "All 1 daemons ready"
+
+
+def test_readiness_unknown_reason_is_not_ok():
+    """remoted sends a reason instead of 'ready' when its socket does not answer."""
+    data = {
+        "wazuh-remoted": {
+            "running": True,
+            "ready": None,
+            "reason": "admin socket unreachable",
+            "not_ready": [],
+        }
+    }
+    out = list(wazuh_readiness.check_wazuh_readiness({"state_not_ready": 1}, data))
+    assert worst(out) is State.WARN
+    assert "admin socket unreachable" in text(out)
+
+
+# ---------------------------------------------------------------- TLS
+
+
+def tls(section, days, **bundle):
+    data = section(5, "tls")
+    data["listener"]["seconds_until_expiry"] = int(days * DAY)
+    data["ca_bundle"].update(bundle)
+    return data
 
 
 @pytest.mark.parametrize(
-    "sync_status, expected",
-    [("warn", State.WARN), ("crit", State.CRIT), ("ignore", State.OK)],
+    "days, expected",
+    [(100, State.OK), (20, State.WARN), (3, State.CRIT), (-1, State.CRIT)],
 )
-def test_cluster_sync_issues(sync_status, expected):
-    results = list(wazuh_cluster.check_wazuh_cluster({"sync_status": sync_status}, CLUSTER_SECTION))
-    assert _state(results) is expected
-    assert _metrics(results) == {"wazuh_cluster_nodes": 2, "wazuh_cluster_active_agents": 8}
+def test_tls_remaining_validity(section, days, expected):
+    params = wazuh_tls.check_plugin_wazuh_tls.check_default_parameters
+    out = list(wazuh_tls.check_wazuh_tls(params, tls(section, days)))
+    assert worst(out) is expected
+    assert ("expired" in summary(out)) == (days < 0)
 
 
-def test_cluster_too_few_nodes():
-    results = list(
-        wazuh_cluster.check_wazuh_cluster(
-            {"sync_status": "ignore", "expected_nodes": 3}, CLUSTER_SECTION
-        )
+def test_tls_expiring_signing_ca(section):
+    data = tls(section, 100)
+    data["ca_bundle"]["certificates"][0]["seconds_until_expiry"] = int(3 * DAY)
+    params = wazuh_tls.check_plugin_wazuh_tls.check_default_parameters
+    assert worst(wazuh_tls.check_wazuh_tls(params, data)) is State.CRIT
+    data["ca_bundle"]["certificates"][0]["signs_active_leaf"] = False
+    assert worst(wazuh_tls.check_wazuh_tls(params, data)) is State.OK
+
+
+@pytest.mark.parametrize("flag", ["chain_valid", "matches_active_leaf"])
+def test_tls_broken_chain(section, flag):
+    params = wazuh_tls.check_plugin_wazuh_tls.check_default_parameters
+    assert worst(wazuh_tls.check_wazuh_tls(params, tls(section, 100, **{flag: False}))) is (
+        State.CRIT
     )
-    assert _state(results) is State.WARN
-    assert "Only 2/3 nodes available" in _summaries(results)
 
 
-def test_cluster_enabled_not_running():
-    sec = {"enabled": True, "running": False, "node_name": "n", "node_type": "master"}
-    results = list(wazuh_cluster.check_wazuh_cluster({"sync_status": "warn"}, sec))
-    assert _state(results) is State.CRIT
+def test_tls_not_available():
+    data = {"node": "n", "available": False, "reason": "listener not started"}
+    out = list(wazuh_tls.check_wazuh_tls({}, data))
+    assert worst(out) is State.UNKNOWN
+    assert "listener not started" in summary(out)
 
 
-# ---------------------------------------------------------------- Wazuh Agents
+# ---------------------------------------------------------------- Cluster
 
 
-def test_agents_summary(agent, section):
-    sec = section(
-        wazuh_agents.parse_wazuh_agents, agent.output_agents_summary_section, api.AGENTS_SUMMARY
-    )
-    results = list(
-        wazuh_agents.check_wazuh_agents(_defaults(wazuh_agents.check_plugin_wazuh_agents), sec)
-    )
-    assert _summaries(results)[0] == "Total: 11, Active: 8"
-    # 3 never connected agents: below the default levels (5, 10)
-    assert _state(results) is State.OK
-    assert _metrics(results)["wazuh_agents_never_connected"] == 3
+def test_cluster(section):
+    out = list(wazuh_cluster.check_wazuh_cluster({"sync_status": "warn"}, section(4, "cluster")))
+    assert worst(out) is State.OK
+    assert metrics(out) == {"wazuh_cluster_nodes": 2, "wazuh_cluster_active_agents": 3}
+
+    out = list(wazuh_cluster.check_wazuh_cluster({"sync_status": "warn"}, section(5, "cluster")))
+    assert worst(out) is State.OK
+    assert metrics(out) == {"wazuh_cluster_nodes": 2}  # no invented agent count
 
 
-def test_agents_disconnected_levels():
-    sec = {"active": 5, "disconnected": 5, "never_connected": 0, "pending": 0, "total": 10}
-    results = list(
-        wazuh_agents.check_wazuh_agents(_defaults(wazuh_agents.check_plugin_wazuh_agents), sec)
-    )
-    assert _state(results) is State.CRIT
-    assert _metrics(results)["wazuh_agents_disconnected_pct"] == 50.0
+def test_cluster_disabled_and_stopped():
+    check = wazuh_cluster.check_wazuh_cluster
+    base = {"node_name": "", "node_type": ""}
+    assert worst(check({}, {"enabled": False, "running": False, **base})) is State.OK
+    assert worst(check({}, {"enabled": True, "running": False, **base})) is State.CRIT
 
 
-def test_agents_no_agents():
-    sec = {"active": 0, "disconnected": 0, "never_connected": 0, "pending": 0, "total": 0}
-    results = list(
-        wazuh_agents.check_wazuh_agents(_defaults(wazuh_agents.check_plugin_wazuh_agents), sec)
-    )
-    assert _state(results) is State.OK
+def test_cluster_too_few_nodes(section):
+    out = wazuh_cluster.check_wazuh_cluster({"expected_nodes": 3}, section(5, "cluster"))
+    assert worst(out) is State.WARN
 
 
-# ---------------------------------------------------------------- Wazuh Daemon stats
+def test_cluster_without_health_information(section):
+    data = section(5, "cluster")
+    del data["nodes"]
+    assert worst(wazuh_cluster.check_wazuh_cluster({}, data)) is State.UNKNOWN
+
+
+@pytest.mark.parametrize(
+    "setting, expected", [("warn", State.WARN), ("crit", State.CRIT), ("ignore", State.OK)]
+)
+def test_cluster_sync(section, setting, expected):
+    data = section(5, "cluster")
+    data["nodes"][1]["sync_integrity_free"] = False
+    out = wazuh_cluster.check_wazuh_cluster({"sync_status": setting}, data)
+    assert worst(out) is expected
+
+
+# ---------------------------------------------------------------- Agents
+
+
+@pytest.mark.parametrize("major, total", [(4, 5), (5, 4)])
+def test_agents(section, major, total):
+    params = wazuh_agents.check_plugin_wazuh_agents.check_default_parameters
+    out = list(wazuh_agents.check_wazuh_agents(params, section(major, "agents")))
+    assert worst(out) is State.CRIT  # 1 of 4 or 5 disconnected: over 10 %
+    assert metrics(out)["wazuh_agents_total"] == total
+    assert metrics(out)["wazuh_agents_disconnected"] == 1
+
+
+def test_agents_none():
+    params = wazuh_agents.check_plugin_wazuh_agents.check_default_parameters
+    data = {"active": 0, "disconnected": 0, "never_connected": 0, "pending": 0, "total": 0}
+    assert worst(wazuh_agents.check_wazuh_agents(params, data)) is State.OK
+
+
+def test_agents_outdated(section):
+    params = wazuh_agents_outdated.check_plugin_wazuh_agents_outdated.check_default_parameters
+    check = wazuh_agents_outdated.check_wazuh_agents_outdated
+    out = list(check(params, section(4, "agents_outdated")))
+    assert worst(out) is State.WARN
+    assert "old.example (Wazuh v4.14.11)" in text(out)
+    assert worst(check(params, section(5, "agents_outdated"))) is State.OK
+
+
+# ---------------------------------------------------------------- Daemons
 
 
 @pytest.fixture
-def daemon_section(agent, section, monkeypatch):
-    now = datetime.fromisoformat("2022-07-21 10:48:32+00:00").timestamp()
+def store(monkeypatch):
+    values = {}
+    monkeypatch.setattr(wazuh_daemon_stats, "get_value_store", lambda: values)
+    return values
+
+
+def run_daemon(monkeypatch, item, data, now, params=None):
     monkeypatch.setattr(wazuh_daemon_stats.time, "time", lambda: now)
-    return section(
-        wazuh_daemon_stats.parse_wazuh_daemon_stats,
-        agent.output_daemon_stats_section,
-        api.DAEMON_STATS,
-    )
+    return list(wazuh_daemon_stats.check_wazuh_daemon_stats(item, params or {}, data))
 
 
-def _daemon_params():
-    return _defaults(wazuh_daemon_stats.check_plugin_wazuh_daemon_stats)
-
-
-def test_daemon_discovery(daemon_section):
-    assert {s.item for s in wazuh_daemon_stats.discover_wazuh_daemon_stats(daemon_section)} == {
-        "wazuh-remoted",
-        "wazuh-analysisd",
-        "wazuh-db",
+def daemon(counters=None, queues=None, uptime="2026-12-27T10:00:00+00:00"):
+    return {
+        "uptime": uptime,
+        "timestamp": "2026-12-27T11:00:00+00:00",
+        "counters": counters or {},
+        "gauges": {},
+        "queues": queues or {},
     }
 
 
-def test_daemon_remoted(daemon_section):
-    results = list(
-        wazuh_daemon_stats.check_wazuh_daemon_stats(
-            "wazuh-remoted", _daemon_params(), daemon_section
-        )
-    )
-    assert _state(results) is State.OK
-    assert "TCP sessions: 4" in _summaries(results)
-    metrics = _metrics(results)
-    assert metrics["wazuh_remoted_bytes_received"] == 1000
-    assert metrics["wazuh_remoted_bytes_sent"] == 2000
-    assert metrics["wazuh_wazuh_remoted_uptime"] > 0
+@pytest.mark.parametrize("major", [4, 5])
+def test_daemon_discovery(section, major):
+    services = wazuh_daemon_stats.discover_wazuh_daemon_stats(section(major, "daemon_stats"))
+    assert {s.item for s in services} == {"wazuh-remoted", "wazuh-analysisd", "wazuh-db"}
 
 
-def test_daemon_analysisd_max_queue_usage(daemon_section):
-    results = list(
-        wazuh_daemon_stats.check_wazuh_daemon_stats(
-            "wazuh-analysisd", _daemon_params(), daemon_section
-        )
-    )
-    # syscheck queue at 75 %: above the default WARN level of 70 %
-    assert _state(results) is State.WARN
-    assert "Events: 1000 received, 900 processed" in _summaries(results)
-    assert _metrics(results)["wazuh_analysisd_alerts_written"] == 42
+@pytest.mark.parametrize("major", [4, 5])
+@pytest.mark.parametrize("item", ["wazuh-remoted", "wazuh-analysisd", "wazuh-db"])
+def test_daemon_recorded(section, store, monkeypatch, major, item):
+    data = section(major, "daemon_stats")
+    first = run_daemon(monkeypatch, item, data, 1000.0)
+    assert worst(first) is State.OK
+    assert "wazuh_daemon_uptime" in metrics(first)
+    second = run_daemon(monkeypatch, item, data, 1060.0)
+    assert worst(second) is State.OK
+    assert len(metrics(second)) > 1
 
 
-def test_daemon_db(daemon_section):
-    results = list(
-        wazuh_daemon_stats.check_wazuh_daemon_stats("wazuh-db", _daemon_params(), daemon_section)
-    )
-    assert "Queries: 5000" in _summaries(results)
+def test_daemon_counters_become_rates(store, monkeypatch):
+    name = "wazuh-analysisd"
+    run_daemon(monkeypatch, name, {name: daemon({"events_received": 100})}, 1000.0)
+    out = run_daemon(monkeypatch, name, {name: daemon({"events_received": 700})}, 1060.0)
+    assert metrics(out)["wazuh_analysisd_events_received_rate"] == pytest.approx(10.0)
 
 
-def test_daemon_db_execution_time(daemon_section):
-    results = list(
-        wazuh_daemon_stats.check_wazuh_daemon_stats("wazuh-db", _daemon_params(), daemon_section)
-    )
-    assert _metrics(results)["wazuh_db_execution_time"] == 1234
+def test_daemon_restart_gives_no_negative_rate(store, monkeypatch):
+    name = "wazuh-analysisd"
+    run_daemon(monkeypatch, name, {name: daemon({"events_received": 700})}, 1000.0)
+    out = run_daemon(monkeypatch, name, {name: daemon({"events_received": 5})}, 1060.0)
+    assert worst(out) is State.OK
+    assert "wazuh_analysisd_events_received_rate" not in metrics(out)
+    out = run_daemon(monkeypatch, name, {name: daemon({"events_received": 65})}, 1120.0)
+    assert metrics(out)["wazuh_analysisd_events_received_rate"] == pytest.approx(1.0)
 
 
-def test_daemon_clock_skew(daemon_section, monkeypatch):
-    uptime = datetime.fromisoformat("2022-07-21 10:09:20+00:00").timestamp()
-    monkeypatch.setattr(wazuh_daemon_stats.time, "time", lambda: uptime - 60)
-    results = list(
-        wazuh_daemon_stats.check_wazuh_daemon_stats("wazuh-db", _daemon_params(), daemon_section)
-    )
-    assert "Uptime: 0 seconds" in _summaries(results)
+def test_daemon_db_time_per_query(store, monkeypatch):
+    def data(queries, ms):
+        return {"wazuh-db": daemon({"queries": queries, "execution_ms": ms})}
+
+    run_daemon(monkeypatch, "wazuh-db", data(100, 50), 1000.0)
+    out = metrics(run_daemon(monkeypatch, "wazuh-db", data(300, 450), 1060.0))
+    assert out["wazuh_db_time_per_query"] == pytest.approx(0.002)
+    out = metrics(run_daemon(monkeypatch, "wazuh-db", data(300, 450), 1120.0))
+    assert "wazuh_db_time_per_query" not in out  # no query, no average
 
 
-def test_daemon_missing(daemon_section):
-    results = list(
-        wazuh_daemon_stats.check_wazuh_daemon_stats("wazuh-foo", _daemon_params(), daemon_section)
-    )
-    assert _state(results) is State.UNKNOWN
+@pytest.mark.parametrize("usage, expected", [(55, State.OK), (75, State.WARN), (95, State.CRIT)])
+def test_daemon_fullest_queue_counts(store, monkeypatch, usage, expected):
+    data = {"wazuh-analysisd": daemon(queues={"alerts": 1.0, "others": usage})}
+    params = {"queue_usage_levels": ("fixed", (70.0, 90.0))}
+    out = run_daemon(monkeypatch, "wazuh-analysisd", data, 1000.0, params)
+    assert worst(out) is expected
+    assert metrics(out)["wazuh_analysisd_queue_usage"] == usage
+    assert "others" in text(out)
 
 
-# ---------------------------------------------------------------- Wazuh Logs
+def test_daemon_uptime_uses_the_clock_of_the_manager(store, monkeypatch):
+    out = run_daemon(monkeypatch, "wazuh-db", {"wazuh-db": daemon()}, 0.0)
+    assert metrics(out)["wazuh_daemon_uptime"] == 3600
 
 
-def test_logs(agent, section):
-    sec = section(wazuh_logs.parse_wazuh_logs, agent.output_logs_section, api.LOGS_SUMMARY)
-    results = list(wazuh_logs.check_wazuh_logs(_defaults(wazuh_logs.check_plugin_wazuh_logs), sec))
-    # 3 errors: WARN (1, 10); 24 warnings: WARN (10, 50)
-    assert _state(results) is State.WARN
-    assert _metrics(results) == {
-        "wazuh_log_errors": 3,
-        "wazuh_log_warnings": 24,
-        "wazuh_log_critical": 0,
-        "wazuh_log_info": 745,
+def test_daemon_missing(store, monkeypatch):
+    assert run_daemon(monkeypatch, "wazuh-gone", {"wazuh-db": daemon()}, 0.0) == []
+
+
+# ---------------------------------------------------------------- Logs, ruleset, tasks
+
+
+@pytest.mark.parametrize("major", [4, 5])
+def test_logs(section, major):
+    params = {"error_levels": ("no_levels", None), "warning_levels": ("no_levels", None)}
+    out = list(wazuh_logs.check_wazuh_logs(params, section(major, "logs")))
+    assert worst(out) is State.OK
+    assert set(metrics(out)) == {
+        f"wazuh_log_{k}" for k in ("critical", "errors", "warnings", "info")
     }
 
 
 def test_logs_critical():
-    sec = {"totals": {"critical": 1}, "components": {}}
-    results = list(wazuh_logs.check_wazuh_logs(_defaults(wazuh_logs.check_plugin_wazuh_logs), sec))
-    assert _state(results) is State.CRIT
+    stats = {"all": 1, "critical": 1, "error": 0, "warning": 0, "info": 0}
+    out = list(wazuh_logs.check_wazuh_logs({}, {"totals": stats, "components": {"x": stats}}))
+    assert worst(out) is State.CRIT
+    assert "x: 1 critical" in text(out)
 
 
-# ---------------------------------------------------------------- Wazuh Ruleset
+def test_ruleset(section):
+    data = section(4, "ruleset")
+    assert worst(wazuh_ruleset.check_wazuh_ruleset({}, data)) is State.OK
+    assert data["rules_total"] > 1000
+    assert worst(wazuh_ruleset.check_wazuh_ruleset({"min_rules": 10**6}, data)) is State.WARN
+    assert worst(wazuh_ruleset.check_wazuh_ruleset({"min_decoders": 10**6}, data)) is State.WARN
 
 
-def test_ruleset(agent, section):
-    sec = section(
-        wazuh_ruleset.parse_wazuh_ruleset, agent.output_ruleset_section, api.RULES, api.DECODERS
-    )
-    results = list(wazuh_ruleset.check_wazuh_ruleset({}, sec))
-    assert _state(results) is State.OK
-    assert _summaries(results) == ["Rules: 4321, Decoders: 987"]
-
-
-def test_ruleset_below_minimum():
-    sec = {"rules_total": 10, "decoders_total": 10}
-    results = list(wazuh_ruleset.check_wazuh_ruleset({"min_rules": 100, "min_decoders": 5}, sec))
-    assert _state(results) is State.WARN
-    assert "Rules below minimum (10 < 100)" in _summaries(results)
-
-
-# ---------------------------------------------------------------- Wazuh Agents Outdated
-
-
-def test_agents_outdated(agent, section):
-    sec = section(
-        wazuh_agents_outdated.parse_wazuh_agents_outdated,
-        agent.output_outdated_section,
-        api.AGENTS_OUTDATED,
-    )
-    results = list(
-        wazuh_agents_outdated.check_wazuh_agents_outdated(
-            _defaults(wazuh_agents_outdated.check_plugin_wazuh_agents_outdated), sec
-        )
-    )
-    # 2 outdated agents: WARN (1, 5)
-    assert _state(results) is State.WARN
-    notices = [r.details for r in results if isinstance(r, Result)]
-    assert "Outdated: ac7cb188d538 (Wazuh v3.0.0), 91642a418627 (Wazuh v3.0.0)" in notices
-
-
-# ---------------------------------------------------------------- Wazuh Tasks
-
-
-def test_tasks(agent, section):
-    sec = section(wazuh_tasks.parse_wazuh_tasks, agent.output_tasks_section, api.TASKS)
-    results = list(
-        wazuh_tasks.check_wazuh_tasks(_defaults(wazuh_tasks.check_plugin_wazuh_tasks), sec)
-    )
-    # 1 failed task: WARN (1, 5)
-    assert _state(results) is State.WARN
-    assert _metrics(results)["wazuh_tasks_in_progress"] == 1
-    assert _metrics(results)["wazuh_tasks_failed"] == 1
-
-
-def test_tasks_none():
-    results = list(wazuh_tasks.check_wazuh_tasks({}, {"total": 0, "by_status": {}}))
-    assert _summaries(results) == ["No tasks"]
+def test_tasks(section):
+    params = {"failed_levels": ("fixed", (1, 5))}
+    out = list(wazuh_tasks.check_wazuh_tasks(params, section(4, "tasks")))
+    assert (worst(out), summary(out)) == (State.OK, "No tasks, Failed: 0")
+    data = {"total": 4, "by_status": {"Done": 1, "Failed": 1, "Timeout": 1, "Cancelled": 1}}
+    out = list(wazuh_tasks.check_wazuh_tasks(params, data))
+    assert worst(out) is State.WARN
+    assert metrics(out)["wazuh_tasks_failed"] == 2  # a timed out upgrade has failed, too
+    assert "Cancelled: 1" in text(out)
 
 
 # ---------------------------------------------------------------- Piggyback
 
 
-@pytest.fixture
-def piggyback(agent, run_output):
-    from test_agent_wazuh import FakeClient
-
-    return run_output(
-        agent.output_agents_piggyback,
-        FakeClient(),
-        api.AGENTS,
-        include_active=True,
-        include_sca=True,
-        include_syscheck=True,
-    )
+NOW = 1798363560.0  # shortly after the 4.14 recording
 
 
-def test_agent_active(piggyback, monkeypatch):
+@pytest.mark.parametrize("major", [4, 5])
+def test_agent_active(section, monkeypatch, major):
     monkeypatch.setattr(wazuh_agent.time, "time", lambda: NOW)
-    sec = wazuh_agent.parse_wazuh_agent(piggyback[("web-server-01", "wazuh_agent")])
-    labels = {(lbl.name, lbl.value) for lbl in wazuh_agent.host_label_wazuh_agent(sec)}
-    assert labels == {
-        ("cmk/wazuh_agent", "yes"),
-        ("cmk/os_platform", "ubuntu"),
-        ("cmk/os_name", "Ubuntu"),
-        ("wazuh/group/default", "yes"),
-    }
-    params = _defaults(wazuh_agent.check_plugin_wazuh_agent)
-    results = list(wazuh_agent.check_wazuh_agent(params, sec))
-    # last keepalive 2 days ago: CRIT (1 h, 24 h)
-    assert _state(results) is State.CRIT
-    assert _summaries(results)[:2] == ["Status: active", "Version: Wazuh v4.3.0"]
+    data = section(major, "agent", "web-1-example")
+    params = wazuh_agent.check_plugin_wazuh_agent.check_default_parameters
+    out = list(wazuh_agent.check_wazuh_agent(params, data))
+    assert worst(out) is State.OK
+    assert ("Manager:" in text(out)) == (major == 4)
+    labels = {label.name for label in wazuh_agent.host_label_wazuh_agent(data)}
+    assert {"cmk/wazuh_agent", "cmk/os_name", "wazuh/group/default"} <= labels
 
 
 @pytest.mark.parametrize("setting, expected", [("warn", State.WARN), ("crit", State.CRIT)])
-def test_agent_disconnected(piggyback, setting, expected):
-    sec = wazuh_agent.parse_wazuh_agent(piggyback[("db01", "wazuh_agent")])
-    sec["last_keepalive"] = ""
-    results = list(wazuh_agent.check_wazuh_agent({"disconnected_state": setting}, sec))
-    assert _state(results) is expected
+@pytest.mark.parametrize("major", [4, 5])
+def test_agent_disconnected(section, major, setting, expected):
+    data = section(major, "agent", "web-3-example")
+    out = wazuh_agent.check_wazuh_agent({"disconnected_state": setting}, data)
+    assert worst(out) is expected
 
 
-def test_agent_keepalive_clock_skew(piggyback, monkeypatch):
-    keepalive = datetime.fromisoformat("2021-05-26T12:40:40+00:00").timestamp()
-    monkeypatch.setattr(wazuh_agent.time, "time", lambda: keepalive - 60)
-    sec = wazuh_agent.parse_wazuh_agent(piggyback[("web-server-01", "wazuh_agent")])
-    results = list(
-        wazuh_agent.check_wazuh_agent(_defaults(wazuh_agent.check_plugin_wazuh_agent), sec)
+@pytest.mark.parametrize("major", [4, 5])
+def test_agent_never_connected(section, major):
+    data = section(major, "agent", "never-1")
+    assert worst(wazuh_agent.check_wazuh_agent({}, data)) is State.WARN
+
+
+def test_agent_clock_skew(section, monkeypatch):
+    monkeypatch.setattr(wazuh_agent.time, "time", lambda: 0.0)
+    assert "0 seconds" in summary(
+        wazuh_agent.check_wazuh_agent({}, section(5, "agent", "web-1-example"))
     )
-    assert _state(results) is State.OK
 
 
-def test_sca(piggyback):
-    sec = wazuh_sca.parse_wazuh_sca(piggyback[("web-server-01", "wazuh_sca")])
-    assert [s.item for s in wazuh_sca.discover_wazuh_sca(sec)] == ["cis_ubuntu20-04"]
-    results = list(
-        wazuh_sca.check_wazuh_sca(
-            "cis_ubuntu20-04", _defaults(wazuh_sca.check_plugin_wazuh_sca), sec
-        )
-    )
-    # score 39 %: CRIT below 50 %; 87 failed: CRIT (10, 25)
-    assert _state(results) is State.CRIT
-    assert _summaries(results)[0] == "CIS benchmark for Ubuntu Linux 20.04 LTS: Score 39%"
-    assert _metrics(results)["wazuh_sca_total"] == 191
+def test_sca(section):
+    data = section(4, "sca", "web-1-example")
+    (service,) = wazuh_sca.discover_wazuh_sca(data)
+    params = wazuh_sca.check_plugin_wazuh_sca.check_default_parameters
+    out = list(wazuh_sca.check_wazuh_sca(service.item, params, data))
+    assert worst(out) is State.CRIT  # 46 failed checks
+    assert metrics(out)["wazuh_sca_score"] == 51
+    assert summary(out).count("51") == 1
+    assert list(wazuh_sca.check_wazuh_sca("gone", params, data)) == []
 
 
-def test_sca_policy_missing(piggyback):
-    sec = wazuh_sca.parse_wazuh_sca(piggyback[("web-server-01", "wazuh_sca")])
-    results = list(wazuh_sca.check_wazuh_sca("foo", {}, sec))
-    assert _state(results) is State.UNKNOWN
+@pytest.mark.parametrize("age, expected", [(3600, 0), (100000, 1), (200000, 2), (-60, 0)])
+def test_syscheck(section, monkeypatch, age, expected):
+    data = section(4, "syscheck", "web-1-example")
+    end = wazuh_syscheck.parse_timestamp(data["end"])
+    monkeypatch.setattr(wazuh_syscheck.time, "time", lambda: end + age)
+    params = wazuh_syscheck.check_plugin_wazuh_syscheck.check_default_parameters
+    out = list(wazuh_syscheck.check_wazuh_syscheck(params, data))
+    assert worst(out) is State(expected)
+    assert set(metrics(out)) == {"wazuh_syscheck_scan_age"}
+
+
+def test_syscheck_running_or_never():
+    check = wazuh_syscheck.check_wazuh_syscheck
+    assert worst(check({}, {"start": "2026-12-27T09:25:21+00:00", "end": None})) is State.OK
+    assert worst(check({}, {"start": None, "end": None})) is State.WARN
+
+
+# ---------------------------------------------------------------- Helpers
 
 
 @pytest.mark.parametrize(
-    "age, expected",
-    [(3600, State.OK), (90000, State.WARN), (200000, State.CRIT)],
+    "value, expected",
+    [
+        ("2026-12-27T09:12:02Z", 1798362722.0),
+        ("2026-12-27T09:12:02+00:00", 1798362722.0),
+        ("2026-12-27T09:12:02.000Z", 1798362722.0),
+        ("2026-12-27 09:12:02+00:00", 1798362722.0),
+        ("n/a", None),
+        ("", None),
+        (None, None),
+    ],
 )
-def test_syscheck_age(piggyback, monkeypatch, age, expected):
-    sec = wazuh_syscheck.parse_wazuh_syscheck(piggyback[("web-server-01", "wazuh_syscheck")])
-    end = datetime.fromisoformat("2021-05-28T12:11:33+00:00").timestamp()
-    monkeypatch.setattr(wazuh_syscheck.time, "time", lambda: end + age)
-    results = list(
-        wazuh_syscheck.check_wazuh_syscheck(
-            _defaults(wazuh_syscheck.check_plugin_wazuh_syscheck), sec
-        )
-    )
-    assert _state(results) is expected
-
-
-def test_syscheck_clock_skew(piggyback, monkeypatch):
-    sec = wazuh_syscheck.parse_wazuh_syscheck(piggyback[("web-server-01", "wazuh_syscheck")])
-    end = datetime.fromisoformat("2021-05-28T12:11:33+00:00").timestamp()
-    monkeypatch.setattr(wazuh_syscheck.time, "time", lambda: end - 60)
-    results = list(wazuh_syscheck.check_wazuh_syscheck({}, sec))
-    assert _state(results) is State.OK
-
-
-def test_syscheck_in_progress():
-    sec = {"start": "2021-05-28T12:11:33Z", "end": None}
-    results = list(wazuh_syscheck.check_wazuh_syscheck({}, sec))
-    assert _summaries(results) == ["Scan in progress"]
-
-
-def test_syscheck_never_completed():
-    results = list(wazuh_syscheck.check_wazuh_syscheck({}, {"start": None, "end": None}))
-    assert _state(results) is State.WARN
+def test_parse_timestamp(value, expected):
+    assert wazuh_syscheck.parse_timestamp(value) == expected

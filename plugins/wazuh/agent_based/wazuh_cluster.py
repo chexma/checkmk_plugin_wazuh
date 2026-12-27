@@ -1,148 +1,90 @@
 #!/usr/bin/env python3
 # Copyright (C) 2024 CheckMK GmbH - License: GNU General Public License v2
-"""Check Plugin: Wazuh Cluster Status"""
+"""Check plugin: Wazuh cluster"""
 
-import json
+from collections.abc import Mapping
+from typing import Any
 
 from cmk.agent_based.v2 import (
     AgentSection,
     CheckPlugin,
+    CheckResult,
+    DiscoveryResult,
     Metric,
     Result,
     Service,
     State,
 )
+from cmk_addons.plugins.wazuh.lib import Section, parse_json
+
+SYNC_STATES = {"ignore": State.OK, "warn": State.WARN, "crit": State.CRIT}
 
 
-def parse_wazuh_cluster(string_table):
-    """Parse JSON output from special agent."""
-    if not string_table:
-        return None
-    try:
-        return json.loads(string_table[0][0])
-    except (json.JSONDecodeError, IndexError):
-        return None
+def discover_wazuh_cluster(section: Section) -> DiscoveryResult:
+    yield Service()
 
 
-def discover_wazuh_cluster(section):
-    """Discover the Wazuh Cluster service."""
-    if section:
-        yield Service()
-
-
-def check_wazuh_cluster(params, section):
-    """Check Wazuh Cluster status."""
-    if not section:
-        yield Result(state=State.UNKNOWN, summary="No data from Wazuh API")
+def check_wazuh_cluster(params: Mapping[str, Any], section: Section) -> CheckResult:
+    if not section["enabled"]:
+        yield Result(state=State.OK, summary="Cluster disabled (single-node mode)")
+        return
+    if not section["running"]:
+        yield Result(state=State.CRIT, summary="Cluster enabled but not running")
         return
 
-    enabled = section.get("enabled", False)
-    running = section.get("running", False)
-    node_name = section.get("node_name") or "unknown"
-    node_type = section.get("node_type") or "unknown"
-
-    # Cluster not enabled - single node mode
-    if not enabled:
+    yield Result(state=State.OK, summary="Cluster running")
+    if section["node_name"]:
         yield Result(
             state=State.OK,
-            summary="Cluster disabled (single-node mode)",
+            summary=f"This node: {section['node_name']} ({section['node_type']})",
         )
-        return
-
-    # Cluster enabled but not running
-    if not running:
+    nodes = section.get("nodes")
+    if nodes is None:
         yield Result(
-            state=State.CRIT,
-            summary="Cluster enabled but not running!",
+            state=State.UNKNOWN,
+            summary="No information about the nodes, see the service Wazuh API",
         )
         return
 
-    # Cluster enabled and running
-    yield Result(
-        state=State.OK,
-        summary="Cluster running",
-    )
-    yield Result(
-        state=State.OK,
-        summary=f"This node: {node_name} ({node_type})",
-    )
+    expected = params.get("expected_nodes")
+    if expected is not None and len(nodes) < expected:
+        yield Result(state=State.WARN, summary=f"Only {len(nodes)} of {expected} nodes connected")
+    else:
+        yield Result(state=State.OK, summary=f"{len(nodes)} node(s) connected")
+    yield Metric("wazuh_cluster_nodes", len(nodes))
 
-    # Check cluster nodes
-    nodes = section.get("nodes", [])
-    if nodes:
-        num_nodes = len(nodes)
-        expected_nodes = params.get("expected_nodes")
+    if nodes and all("n_active_agents" in node for node in nodes):  # not in Wazuh 5.0
+        yield Metric("wazuh_cluster_active_agents", sum(node["n_active_agents"] for node in nodes))
 
-        # Check node count
-        if expected_nodes is not None and num_nodes < expected_nodes:
-            yield Result(
-                state=State.WARN,
-                summary=f"Only {num_nodes}/{expected_nodes} nodes available",
-            )
-        else:
-            yield Result(
-                state=State.OK,
-                summary=f"{num_nodes} node(s) in cluster",
-            )
+    syncing = [
+        f"{node['name']}: {what} sync in progress"
+        for node in nodes
+        for what, key in (
+            ("integrity", "sync_integrity_free"),
+            ("extra-valid", "sync_extravalid_free"),
+        )
+        if not node[key]
+    ]
+    setting = params.get("sync_status", "warn")
+    if syncing and setting != "ignore":
+        yield Result(state=SYNC_STATES[setting], summary=", ".join(syncing))
 
-        yield Metric("wazuh_cluster_nodes", num_nodes)
-
-        # Check each node
-        sync_status = params.get("sync_status", "warn")
-        total_active_agents = 0
-        sync_issues = []
-
-        for node in nodes:
-            name = node.get("name", "unknown")
-            ntype = node.get("type", "unknown")
-            version = node.get("version", "unknown")
-            ip = node.get("ip", "unknown")
-            n_agents = node.get("n_active_agents", 0)
-            total_active_agents += n_agents
-
-            # Check sync status
-            if not node.get("sync_integrity_free", True):
-                sync_issues.append(f"{name}: integrity sync in progress")
-            if not node.get("sync_extravalid_free", True):
-                sync_issues.append(f"{name}: extra-valid sync in progress")
-
-            # Node details
-            yield Result(
-                state=State.OK,
-                notice=f"Node {name}: type={ntype}, version={version}, ip={ip}, agents={n_agents}",
-            )
-
-        yield Metric("wazuh_cluster_active_agents", total_active_agents)
-
-        # Report sync issues based on configuration
-        if sync_issues:
-            if sync_status == "crit":
-                state = State.CRIT
-            elif sync_status == "warn":
-                state = State.WARN
-            else:
-                state = State.OK
-
-            if sync_status != "ignore":
-                yield Result(
-                    state=state,
-                    summary=f"Sync issues: {', '.join(sync_issues)}",
-                )
+    for node in nodes:
+        agents = f", active agents: {node['n_active_agents']}" if "n_active_agents" in node else ""
+        yield Result(
+            state=State.OK,
+            notice=f"Node {node['name']}: {node['type']}, version {node['version']}, "
+            f"address {node['ip']}{agents}",
+        )
 
 
-agent_section_wazuh_cluster = AgentSection(
-    name="wazuh_cluster",
-    parse_function=parse_wazuh_cluster,
-)
-
+agent_section_wazuh_cluster = AgentSection(name="wazuh_cluster", parse_function=parse_json)
 
 check_plugin_wazuh_cluster = CheckPlugin(
     name="wazuh_cluster",
     service_name="Wazuh Cluster",
     discovery_function=discover_wazuh_cluster,
     check_function=check_wazuh_cluster,
-    check_default_parameters={
-        "sync_status": "warn",
-    },
+    check_default_parameters={"sync_status": "warn"},
     check_ruleset_name="wazuh_cluster",
 )

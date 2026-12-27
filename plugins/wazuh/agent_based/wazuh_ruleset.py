@@ -1,74 +1,39 @@
 #!/usr/bin/env python3
 # Copyright (C) 2024 CheckMK GmbH - License: GNU General Public License v2
-"""Check Plugin: Wazuh Ruleset Status"""
+"""Check plugin: size of the Wazuh ruleset (4.x)"""
 
-import json
+from collections.abc import Mapping
+from typing import Any
 
 from cmk.agent_based.v2 import (
     AgentSection,
     CheckPlugin,
+    CheckResult,
+    DiscoveryResult,
     Metric,
     Result,
     Service,
     State,
 )
+from cmk_addons.plugins.wazuh.lib import Section, parse_json
 
 
-def parse_wazuh_ruleset(string_table):
-    """Parse JSON output from special agent."""
-    if not string_table:
-        return None
-    try:
-        return json.loads(string_table[0][0])
-    except (json.JSONDecodeError, IndexError):
-        return None
+def discover_wazuh_ruleset(section: Section) -> DiscoveryResult:
+    yield Service()
 
 
-def discover_wazuh_ruleset(section):
-    """Discover the Wazuh Ruleset service."""
-    if section:
-        yield Service()
-
-
-def check_wazuh_ruleset(params, section):
-    """Check Wazuh ruleset status."""
-    if not section:
-        yield Result(state=State.UNKNOWN, summary="No data from Wazuh API")
-        return
-
-    rules_total = section.get("rules_total", 0)
-    decoders_total = section.get("decoders_total", 0)
-
-    yield Result(
-        state=State.OK,
-        summary=f"Rules: {rules_total}, Decoders: {decoders_total}",
-    )
-
-    yield Metric("wazuh_rules_total", rules_total)
-    yield Metric("wazuh_decoders_total", decoders_total)
-
-    # Check minimum rules
-    min_rules = params.get("min_rules")
-    if min_rules and rules_total < min_rules:
+def check_wazuh_ruleset(params: Mapping[str, Any], section: Section) -> CheckResult:
+    for label, kind in (("Rules", "rules"), ("Decoders", "decoders")):
+        total, minimum = section[f"{kind}_total"], params.get(f"min_{kind}")
+        too_few = minimum is not None and total < minimum
         yield Result(
-            state=State.WARN,
-            summary=f"Rules below minimum ({rules_total} < {min_rules})",
+            state=State.WARN if too_few else State.OK,
+            summary=f"{label}: {total}" + (f" (expected at least {minimum})" if too_few else ""),
         )
-
-    # Check minimum decoders
-    min_decoders = params.get("min_decoders")
-    if min_decoders and decoders_total < min_decoders:
-        yield Result(
-            state=State.WARN,
-            summary=f"Decoders below minimum ({decoders_total} < {min_decoders})",
-        )
+        yield Metric(f"wazuh_{kind}_total", total)
 
 
-agent_section_wazuh_ruleset = AgentSection(
-    name="wazuh_ruleset",
-    parse_function=parse_wazuh_ruleset,
-)
-
+agent_section_wazuh_ruleset = AgentSection(name="wazuh_ruleset", parse_function=parse_json)
 
 check_plugin_wazuh_ruleset = CheckPlugin(
     name="wazuh_ruleset",

@@ -1,77 +1,51 @@
 #!/usr/bin/env python3
 # Copyright (C) 2024 CheckMK GmbH - License: GNU General Public License v2
-"""Check Plugin: Wazuh Outdated Agents"""
+"""Check plugin: Wazuh agents that are older than their manager"""
 
-import json
+from collections.abc import Mapping
+from typing import Any
 
 from cmk.agent_based.v2 import (
     AgentSection,
     CheckPlugin,
+    CheckResult,
+    DiscoveryResult,
     Result,
     Service,
     State,
     check_levels,
 )
+from cmk_addons.plugins.wazuh.lib import Section, count, parse_json
 
 
-def parse_wazuh_agents_outdated(string_table):
-    """Parse JSON output from special agent."""
-    if not string_table:
-        return None
-    try:
-        return json.loads(string_table[0][0])
-    except (json.JSONDecodeError, IndexError):
-        return None
+def discover_wazuh_agents_outdated(section: Section) -> DiscoveryResult:
+    yield Service()
 
 
-def discover_wazuh_agents_outdated(section):
-    """Discover the Wazuh Outdated Agents service."""
-    if section:
-        yield Service()
-
-
-def check_wazuh_agents_outdated(params, section):
-    """Check Wazuh outdated agents."""
-    if not section:
-        yield Result(state=State.UNKNOWN, summary="No data from Wazuh API")
-        return
-
-    total = section.get("total", 0)
-    agents = section.get("agents", [])
-
+def check_wazuh_agents_outdated(params: Mapping[str, Any], section: Section) -> CheckResult:
+    total, agents = section["total"], section["agents"]
     yield from check_levels(
         total,
         levels_upper=params.get("outdated_levels"),
         metric_name="wazuh_agents_outdated",
         label="Outdated agents",
-        render_func=lambda x: str(int(x)),
+        render_func=count,
     )
-
-    if agents:
-        agent_list = ", ".join(
-            f"{a.get('name', 'unknown')} ({a.get('version', '?')})" for a in agents[:5]
-        )
-        if total > 5:
-            agent_list += f" ... and {total - 5} more"
-        yield Result(
-            state=State.OK,
-            notice=f"Outdated: {agent_list}",
-        )
+    for agent in agents:
+        yield Result(state=State.OK, notice=f"{agent['name']} ({agent['version']})")
+    if total > len(agents):
+        yield Result(state=State.OK, notice=f"... and {total - len(agents)} more")
 
 
 agent_section_wazuh_agents_outdated = AgentSection(
-    name="wazuh_agents_outdated",
-    parse_function=parse_wazuh_agents_outdated,
+    name="wazuh_agents_outdated", parse_function=parse_json
 )
-
 
 check_plugin_wazuh_agents_outdated = CheckPlugin(
     name="wazuh_agents_outdated",
     service_name="Wazuh Agents Outdated",
     discovery_function=discover_wazuh_agents_outdated,
     check_function=check_wazuh_agents_outdated,
-    check_default_parameters={
-        "outdated_levels": ("fixed", (1, 5)),
-    },
+    check_default_parameters={"outdated_levels": ("fixed", (1, 5))},
     check_ruleset_name="wazuh_agents_outdated",
 )

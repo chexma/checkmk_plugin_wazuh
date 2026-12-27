@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 # Copyright (C) 2024 CheckMK GmbH - License: GNU General Public License v2
-"""Check Plugin: Wazuh SCA (Security Configuration Assessment) - Piggyback"""
+"""Check plugin: Security Configuration Assessment of an agent (piggyback, 4.x)"""
 
-import json
+from collections.abc import Mapping
+from typing import Any
 
 from cmk.agent_based.v2 import (
     AgentSection,
     CheckPlugin,
+    CheckResult,
+    DiscoveryResult,
     Metric,
     Result,
     Service,
@@ -14,100 +17,47 @@ from cmk.agent_based.v2 import (
     check_levels,
     render,
 )
+from cmk_addons.plugins.wazuh.lib import Section, count, parse_json
 
 
-def parse_wazuh_sca(string_table):
-    """Parse JSON output from special agent."""
-    if not string_table:
-        return None
-    try:
-        return json.loads(string_table[0][0])
-    except (json.JSONDecodeError, IndexError):
-        return None
+def discover_wazuh_sca(section: Section) -> DiscoveryResult:
+    for policy in section["policies"]:
+        yield Service(item=policy["policy_id"])
 
 
-def discover_wazuh_sca(section):
-    """Discover SCA policy services."""
-    if section:
-        policies = section.get("policies", [])
-        for policy in policies:
-            policy_id = policy.get("policy_id")
-            if policy_id:
-                yield Service(item=policy_id)
-
-
-def check_wazuh_sca(item, params, section):
-    """Check Wazuh SCA policy status."""
-    if not section:
-        yield Result(state=State.UNKNOWN, summary="No SCA data")
+def check_wazuh_sca(item: str, params: Mapping[str, Any], section: Section) -> CheckResult:
+    policy = next((p for p in section["policies"] if p["policy_id"] == item), None)
+    if policy is None:
         return
 
-    policies = section.get("policies", [])
-    policy = None
-    for p in policies:
-        if p.get("policy_id") == item:
-            policy = p
-            break
-
-    if not policy:
-        yield Result(state=State.UNKNOWN, summary=f"Policy {item} not found")
-        return
-
-    name = policy.get("name", item)
-    passed = policy.get("pass", 0)
-    failed = policy.get("fail", 0)
-    invalid = policy.get("invalid", 0)
-    total = policy.get("total_checks", passed + failed + invalid)
-    score = policy.get("score", 0)
-
-    # Main summary with score
-    yield Result(
-        state=State.OK,
-        summary=f"{name}: Score {score}%",
-    )
-
-    # Score metric with levels
     yield from check_levels(
-        score,
+        policy["score"],
         levels_lower=params.get("score_levels"),
         metric_name="wazuh_sca_score",
         label="Score",
         render_func=render.percent,
     )
-
-    # Failed checks with levels
     yield from check_levels(
-        failed,
+        policy["fail"],
         levels_upper=params.get("failed_levels"),
         metric_name="wazuh_sca_failed",
         label="Failed",
-        render_func=lambda x: str(int(x)),
+        render_func=count,
     )
-
-    yield Metric("wazuh_sca_passed", passed)
-    yield Metric("wazuh_sca_total", total)
-    yield Metric("wazuh_sca_invalid", invalid)
-
-    # Details
+    yield Metric("wazuh_sca_passed", policy["pass"])
+    yield Metric("wazuh_sca_invalid", policy["invalid"])
+    yield Metric("wazuh_sca_total", policy["total_checks"])
+    yield Result(state=State.OK, notice=f"Policy: {policy.get('name') or item}")
     yield Result(
         state=State.OK,
-        notice=f"Checks: {passed} passed, {failed} failed, {invalid} invalid (total: {total})",
+        notice=f"Checks: {policy['pass']} passed, {policy['fail']} failed, "
+        f"{policy['invalid']} not applicable, {policy['total_checks']} in total",
     )
-
-    # Last scan info
-    end_scan = policy.get("end_scan")
-    if end_scan:
-        yield Result(
-            state=State.OK,
-            notice=f"Last scan: {end_scan}",
-        )
+    if policy.get("end_scan"):
+        yield Result(state=State.OK, notice=f"Last scan: {policy['end_scan']}")
 
 
-agent_section_wazuh_sca = AgentSection(
-    name="wazuh_sca",
-    parse_function=parse_wazuh_sca,
-)
-
+agent_section_wazuh_sca = AgentSection(name="wazuh_sca", parse_function=parse_json)
 
 check_plugin_wazuh_sca = CheckPlugin(
     name="wazuh_sca",
@@ -115,7 +65,7 @@ check_plugin_wazuh_sca = CheckPlugin(
     discovery_function=discover_wazuh_sca,
     check_function=check_wazuh_sca,
     check_default_parameters={
-        "score_levels": ("fixed", (70.0, 50.0)),  # WARN below 70%, CRIT below 50%
+        "score_levels": ("fixed", (70.0, 50.0)),
         "failed_levels": ("fixed", (10, 25)),
     },
     check_ruleset_name="wazuh_sca",

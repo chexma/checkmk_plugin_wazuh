@@ -282,7 +282,11 @@ def daemon_stats(items: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             }
         else:
             stats = {"counters": {}, "gauges": {}, "queues": {}}
-        result[name] = {"uptime": item.get("uptime") or "", **stats}
+        result[name] = {
+            "uptime": item.get("uptime") or "",
+            "timestamp": item.get("timestamp") or "",
+            **stats,
+        }
     return result
 
 
