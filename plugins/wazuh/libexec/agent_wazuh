@@ -210,7 +210,7 @@ def _remoted(metrics: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 def _analysisd_v4(metrics: dict[str, Any]) -> dict[str, dict[str, Any]]:
     events = metrics.get("events") or {}
-    dropped = events.get("dropped_breakdown") or events.get("dropped")
+    dropped = (events.get("received_breakdown") or {}).get("dropped_breakdown")
     return {
         "counters": _present(
             {
@@ -222,6 +222,7 @@ def _analysisd_v4(metrics: dict[str, Any]) -> dict[str, dict[str, Any]]:
         ),
         "gauges": {},
         "queues": {
+            # The API spec says percentage, a full queue reports 1
             name: 100.0 * queue["usage"]
             for name, queue in (metrics.get("queues") or {}).items()
             if queue.get("usage") is not None

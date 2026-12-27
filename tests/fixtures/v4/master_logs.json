@@ -1,0 +1,311 @@
+{
+ "data": {
+  "affected_items": [
+   {
+    ":router": {
+     "all": 9,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 9,
+     "warning": 0
+    }
+   },
+   {
+    "indexer-connector": {
+     "all": 33,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 0,
+     "warning": 33
+    }
+   },
+   {
+    "logger-helper": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   },
+   {
+    "sca": {
+     "all": 6,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 6,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-agentlessd": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-analysisd": {
+     "all": 6,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 6,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-authd": {
+     "all": 11,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 11,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-csyslogd": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-db": {
+     "all": 2,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 2,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-execd": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-integratord": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-logcollector": {
+     "all": 4,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 4,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-modulesd": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-modulesd:agent-upgrade": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-modulesd:ciscat": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-modulesd:content_manager": {
+     "all": 3,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 3,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-modulesd:control": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-modulesd:database": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-modulesd:download": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-modulesd:inventory-harvester": {
+     "all": 3,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 3,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-modulesd:osquery": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-modulesd:router": {
+     "all": 3,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 3,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-modulesd:syscollector": {
+     "all": 3,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 3,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-modulesd:task-manager": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-modulesd:vulnerability-scanner": {
+     "all": 2,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 2,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-monitord": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-remoted": {
+     "all": 8,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 8,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-rootcheck": {
+     "all": 4,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 4,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-syscheckd": {
+     "all": 30,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 30,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-testrule": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   }
+  ],
+  "failed_items": [],
+  "total_affected_items": 30,
+  "total_failed_items": 0
+ },
+ "error": 0,
+ "message": "Log was successfully summarized in specified node"
+}

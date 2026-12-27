@@ -18,6 +18,9 @@ WORKER=wazuh5-worker
 STATE="$(cd "$(dirname "$0")/../.." && pwd)/temp/wazuh5-test"
 CERTS="$STATE/certs"
 
+# shellcheck source=guard.sh
+source "$(dirname "$0")/guard.sh"
+
 password() { # NAME -> prints it, creates it on first use
     local file="$STATE/pw-$1"
     [[ -s "$file" ]] || (umask 077 && printf 'Aa1.%s' "$(openssl rand -hex 12)" >"$file")
@@ -51,7 +54,15 @@ start_node() { # NAME TYPE
         "wazuh/wazuh-manager:$VERSION" -c "cp /src/*.pem /src/$1/*.pem /dst/ && cp /src/root-ca.pem /ca/ &&
             chown -R 0:101 /dst && chmod 750 /dst && chmod 640 /dst/*.pem &&
             chown -R 0:0 /ca && chmod 700 /ca && chmod 644 /ca/*.pem"
+    # The CVE feed takes several GB per node
+    docker run --rm --entrypoint cat "wazuh/wazuh-manager:$VERSION" \
+        /etc/wazuh-manager/wazuh-manager.conf |
+        python3 -Ic 'import re, sys
+conf, count = re.subn(r"(<vulnerability-detection>\s*<enabled>)yes", r"\1no", sys.stdin.read())
+assert count == 1, count
+sys.stdout.write(conf)' >"$STATE/$1.conf"
     docker run -d --name "$1" --hostname "$1" --network "$NET" --memory 2g \
+        -v "$STATE/$1.conf:/wazuh-config-mount/etc/wazuh-manager.conf:ro" \
         -e WAZUH_NODE_NAME="$1" -e WAZUH_NODE_TYPE="$2" \
         -e WAZUH_CLUSTER_NODES="$MASTER" -e WAZUH_CLUSTER_KEY="$(cat "$STATE/cluster-key")" \
         -e WAZUH_INDEXER_HOSTS=wazuh5-indexer:9200 \
@@ -74,12 +85,15 @@ api() { # METHOD PATH [JSON]
 
 case "${1:-}" in
 up)
+    require_space
+    require_no_other_cluster wazuh4
     mkdir -p "$STATE"
     [[ -s "$STATE/cluster-key" ]] || openssl rand -hex 16 | tr -d '\n' >"$STATE/cluster-key"
     make_certs
     docker network inspect "$NET" >/dev/null 2>&1 || docker network create "$NET" >/dev/null
     start_node "$MASTER" master
     start_node "$WORKER" worker
+    start_watchdog wazuh5
     ;;
 agents)
     for i in $(seq 1 "$2"); do

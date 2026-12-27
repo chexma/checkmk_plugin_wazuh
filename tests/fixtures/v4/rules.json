@@ -1,0 +1,33 @@
+{
+ "data": {
+  "affected_items": [
+   {
+    "description": "Generic template for all syslog rules.",
+    "details": {
+     "category": "syslog",
+     "noalert": "1"
+    },
+    "filename": "0010-rules_config.xml",
+    "gdpr": [],
+    "gpg13": [],
+    "groups": [
+     "syslog"
+    ],
+    "hipaa": [],
+    "id": 1,
+    "level": 0,
+    "mitre": [],
+    "nist_800_53": [],
+    "pci_dss": [],
+    "relative_dirname": "ruleset/rules",
+    "status": "enabled",
+    "tsc": []
+   }
+  ],
+  "failed_items": [],
+  "total_affected_items": 4530,
+  "total_failed_items": 0
+ },
+ "error": 0,
+ "message": "All selected rules were returned"
+}

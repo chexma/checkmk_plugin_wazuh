@@ -1,0 +1,17 @@
+{
+ "data": {
+  "configuration": {
+   "not_synced": 2,
+   "synced": 3,
+   "total": 5
+  },
+  "connection": {
+   "active": 3,
+   "disconnected": 1,
+   "never_connected": 1,
+   "pending": 0,
+   "total": 5
+  }
+ },
+ "error": 0
+}

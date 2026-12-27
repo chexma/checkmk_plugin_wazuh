@@ -16,6 +16,9 @@ MASTER=wazuh4-master
 WORKER=wazuh4-worker
 STATE="$(cd "$(dirname "$0")/../.." && pwd)/temp/wazuh4-test"
 
+# shellcheck source=guard.sh
+source "$(dirname "$0")/guard.sh"
+
 password() { # NAME -> prints it, creates it on first use
     local file="$STATE/pw-$1"
     [[ -s "$file" ]] || (umask 077 && printf 'Aa1.%s' "$(openssl rand -hex 12)" >"$file")
@@ -40,6 +43,10 @@ block = f"""<cluster>
   </cluster>"""
 conf, count = re.subn(r"<cluster>.*?</cluster>", block, sys.stdin.read(), flags=re.S)
 assert count == 1, count
+# The CVE feed takes several GB per node within a minute
+conf, count = re.subn(
+    r"(<vulnerability-detection>\s*<enabled>)yes", r"\1no", conf)
+assert count == 1, count
 sys.stdout.write(conf)' "$1" "$2" "$(cat "$STATE/cluster-key")" "$MASTER" >"$STATE/$1.conf"
 }
 
@@ -63,11 +70,14 @@ api() { # METHOD PATH [JSON]
 
 case "${1:-}" in
 up)
+    require_space
+    require_no_other_cluster wazuh5
     mkdir -p "$STATE"
     [[ -s "$STATE/cluster-key" ]] || openssl rand -hex 16 | tr -d '\n' >"$STATE/cluster-key"
     docker network inspect "$NET" >/dev/null 2>&1 || docker network create "$NET" >/dev/null
     start_node "$MASTER" master
     start_node "$WORKER" worker
+    start_watchdog wazuh4
     ;;
 agents)
     for i in $(seq 1 "$2"); do

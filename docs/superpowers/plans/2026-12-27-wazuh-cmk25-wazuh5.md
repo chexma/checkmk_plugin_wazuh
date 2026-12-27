@@ -28,6 +28,15 @@
 - `wazuh-db` `time.execution` is a running total in milliseconds.
 - `tz_offset` is a string (`+0000`), the spec says integer.
 
+## Facts measured on live 4.14.12
+
+- analysisd `queues.*.usage` is a fraction: a full queue reports 1 (measured under load), although the spec says percentage. 0.0.5 compared it with 70/90 and could never alert.
+- Dropped events: `events.received_breakdown.dropped_breakdown` (nested counters).
+- An unknown node answers HTTP 200 with `failed_items` (5.0: HTTP 404).
+- Agent versions read `Wazuh v4.14.12` (5.0: `v5.0.0`).
+- The CVE feed of the vulnerability detector takes about 5 GB per node within a minute; the test clusters switch it off and are killed when the host has less than 5 GB left.
+- Both versions: 300 requests per minute, 5.0 also 10 logins per minute.
+
 ## Section formats (all JSON, `sep(0)`)
 
 - `wazuh_api`: `api_version, revision, hostname, timestamp, node, manager_version, manager_type, manager_path, manager_tz_name, manager_tz_offset, errors: [{endpoint, error}]`
