@@ -1,80 +1,50 @@
 #!/usr/bin/env python3
 # Copyright (C) 2024 CheckMK GmbH - License: GNU General Public License v2
-"""Check Plugin: Wazuh API Health"""
-
-import json
+"""Check plugin: Wazuh API"""
 
 from cmk.agent_based.v2 import (
     AgentSection,
     CheckPlugin,
+    CheckResult,
+    DiscoveryResult,
     Result,
     Service,
     State,
 )
+from cmk_addons.plugins.wazuh.lib import Section, parse_json
 
 
-def parse_wazuh_api(string_table):
-    """Parse JSON output from special agent."""
-    if not string_table:
-        return None
-    try:
-        return json.loads(string_table[0][0])
-    except (json.JSONDecodeError, IndexError):
-        return None
+def discover_wazuh_api(section: Section) -> DiscoveryResult:
+    yield Service()
 
 
-def discover_wazuh_api(section):
-    """Discover the Wazuh API service."""
-    if section:
-        yield Service()
-
-
-def check_wazuh_api(section):
-    """Check Wazuh API availability and version."""
-    if not section:
-        yield Result(state=State.UNKNOWN, summary="No data from Wazuh API")
-        return
-
-    api_version = section.get("api_version", "unknown")
-    manager_version = section.get("manager_version", "unknown")
-    hostname = section.get("hostname", "unknown")
-    manager_type = section.get("manager_type", "server")
-
+def check_wazuh_api(section: Section) -> CheckResult:
     yield Result(
         state=State.OK,
-        summary=f"API v{api_version}, Manager v{manager_version}",
+        summary=f"API {section['api_version']}, Manager {section['manager_version'] or 'unknown'}",
     )
+    yield Result(state=State.OK, summary=f"Host: {section['hostname']}")
 
-    yield Result(
-        state=State.OK,
-        summary=f"Host: {hostname}",
-    )
-
-    # Additional details
-    details_parts = [f"Manager type: {manager_type}"]
-
-    if section.get("manager_path"):
-        details_parts.append(f"Installation path: {section['manager_path']}")
-
-    if section.get("manager_tz_name"):
-        details_parts.append(
-            f"Timezone: {section['manager_tz_name']} ({section.get('manager_tz_offset', '')})"
+    if errors := section["errors"]:
+        yield Result(
+            state=State.WARN,
+            summary=f"{len(errors)} queries failed" if len(errors) > 1 else "1 query failed",
+            details="Failed queries (the services that need them get no data):\n"
+            + "\n".join(f"{e['endpoint']}: {e['error']}" for e in errors),
         )
 
-    if section.get("timestamp"):
-        details_parts.append(f"API timestamp: {section['timestamp']}")
+    for label, key in (
+        ("Node", "node"),
+        ("Manager type", "manager_type"),
+        ("Installation path", "manager_path"),
+        ("Time zone", "manager_tz_name"),
+        ("API time", "timestamp"),
+    ):
+        if section[key]:
+            yield Result(state=State.OK, notice=f"{label}: {section[key]}")
 
-    yield Result(
-        state=State.OK,
-        notice="\n".join(details_parts),
-    )
 
-
-agent_section_wazuh_api = AgentSection(
-    name="wazuh_api",
-    parse_function=parse_wazuh_api,
-)
-
+agent_section_wazuh_api = AgentSection(name="wazuh_api", parse_function=parse_json)
 
 check_plugin_wazuh_api = CheckPlugin(
     name="wazuh_api",

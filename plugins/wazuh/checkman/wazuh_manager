@@ -1,0 +1,21 @@
+title: Wazuh: Manager Processes
+agents: wazuh
+catalog: app/wazuh
+license: GPLv2
+distribution: Andre Eckstein & Elvis Ibrahimi
+description:
+ This check monitors the processes of the Wazuh manager.
+
+ It is {CRIT} if a required process does not run. By default, these are
+ analysisd, remoted, modulesd and db, on Wazuh 4.x also syscheckd, logcollector
+ and execd, on Wazuh 5.0 also clusterd. The list can be configured. Processes
+ that Wazuh 5.0 no longer has are ignored there.
+
+ If the rule names a cluster node, the service is also {CRIT} when that node is not
+ connected to the cluster.
+
+ The names are the same for both versions: {wazuh-manager-remoted} of 5.0 is
+ shown as {wazuh-remoted}.
+
+discovery:
+ One service is created.

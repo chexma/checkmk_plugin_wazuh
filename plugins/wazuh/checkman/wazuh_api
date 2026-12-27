@@ -1,0 +1,15 @@
+title: Wazuh: API
+agents: wazuh
+catalog: app/wazuh
+license: GPLv2
+distribution: Andre Eckstein & Elvis Ibrahimi
+description:
+ This check shows the versions of the Wazuh API and the manager.
+
+ It is {WARN} if single queries of the special agent failed, for example because
+ the API user lacks permissions or the request limit was reached. The details
+ name every failed query with its reason. If the API cannot be reached at all or
+ the login fails, the service {Check_MK} reports it.
+
+discovery:
+ One service is created.

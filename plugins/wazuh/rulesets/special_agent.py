@@ -12,6 +12,7 @@ from cmk.rulesets.v1.form_specs import (
     Password,
     String,
     migrate_to_password,
+    validators,
 )
 from cmk.rulesets.v1.rule_specs import SpecialAgent, Topic
 
@@ -20,17 +21,46 @@ def _formspec():
     return Dictionary(
         title=Title("Wazuh SIEM/XDR Monitoring"),
         help_text=Help(
-            "Configure monitoring of Wazuh Manager via REST API. "
-            "This special agent connects to the Wazuh API (default port 55000) "
-            "and monitors manager processes, cluster health, and agent statistics."
+            "Monitors Wazuh 4.14 and 5.0 via the server API (default port 55000). "
+            "The version is detected automatically. The API user needs read access: "
+            "assign the built-in role <tt>readonly</tt>, on Wazuh 4.14 also a role with the "
+            "policy <tt>task_status_task</tt>."
         ),
         elements={
+            "address": DictElement(
+                required=False,
+                parameter_form=String(
+                    title=Title("API address"),
+                    help_text=Help(
+                        "Host name or IP address of the Wazuh API. The default is the IP address "
+                        "of the host. Set this if the TLS certificate of the API is only valid "
+                        "for a host name, or to query a worker node through the master."
+                    ),
+                    custom_validate=(validators.LengthInRange(min_value=1),),
+                ),
+            ),
+            "node": DictElement(
+                required=False,
+                parameter_form=String(
+                    title=Title("Cluster node"),
+                    help_text=Help(
+                        "Name of the cluster node this host stands for. The default is the node "
+                        "that answers the query. Workers of Wazuh 5.0 have no API of their own: "
+                        "create a host per worker, set the API address to the master and enter "
+                        "the name of the worker here. With this option, the host gets only the "
+                        "services of the node, not those of the whole cluster, and no piggyback "
+                        "data is created."
+                    ),
+                    custom_validate=(validators.LengthInRange(min_value=1),),
+                ),
+            ),
             "port": DictElement(
                 required=False,
                 parameter_form=Integer(
                     title=Title("API Port"),
                     help_text=Help("Wazuh API port (default: 55000)"),
                     prefill=DefaultValue(55000),
+                    custom_validate=(validators.NetworkPort(),),
                 ),
             ),
             "username": DictElement(
@@ -64,8 +94,9 @@ def _formspec():
                 required=False,
                 parameter_form=Integer(
                     title=Title("Connection timeout (seconds)"),
-                    help_text=Help("Timeout for API connections in seconds"),
+                    help_text=Help("Time limit for every single query"),
                     prefill=DefaultValue(30),
+                    custom_validate=(validators.NumberInRange(min_value=1),),
                 ),
             ),
             "piggyback_agents": DictElement(
@@ -94,11 +125,14 @@ def _formspec():
             "piggyback_sca": DictElement(
                 required=False,
                 parameter_form=BooleanChoice(
-                    title=Title("Collect SCA data for piggyback agents"),
+                    title=Title("Collect SCA data for piggyback agents (Wazuh 4.x only)"),
                     help_text=Help(
                         "Fetch Security Configuration Assessment (SCA) results "
                         "for each agent and include in piggyback data. "
-                        "Creates per-policy services on piggyback hosts."
+                        "Creates per-policy services on piggyback hosts. "
+                        "This takes one query per active agent. The API allows "
+                        "300 queries per minute by default; raise "
+                        "<tt>max_request_per_minute</tt> in Wazuh for more than about 140 agents."
                     ),
                     prefill=DefaultValue(False),
                 ),
@@ -106,10 +140,13 @@ def _formspec():
             "piggyback_syscheck": DictElement(
                 required=False,
                 parameter_form=BooleanChoice(
-                    title=Title("Collect Syscheck data for piggyback agents"),
+                    title=Title("Collect Syscheck data for piggyback agents (Wazuh 4.x only)"),
                     help_text=Help(
                         "Fetch File Integrity Monitoring (Syscheck) scan status "
-                        "for each agent and include in piggyback data."
+                        "for each agent and include in piggyback data. "
+                        "This takes one query per active agent. The API allows "
+                        "300 queries per minute by default; raise "
+                        "<tt>max_request_per_minute</tt> in Wazuh for more than about 140 agents."
                     ),
                     prefill=DefaultValue(False),
                 ),

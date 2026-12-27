@@ -1,0 +1,156 @@
+{
+ "data": {
+  "affected_items": [
+   {
+    "dateAdd": "2026-12-27T09:24:32+00:00",
+    "group_config_status": "synced",
+    "id": "000",
+    "ip": "127.0.0.1",
+    "lastKeepAlive": "9999-12-31T23:59:59+00:00",
+    "manager": "wazuh4-master",
+    "name": "wazuh4-master",
+    "node_name": "wazuh4-master",
+    "os": {
+     "arch": "aarch64",
+     "major": "2023",
+     "name": "Amazon Linux",
+     "platform": "amzn",
+     "uname": "Linux |wazuh4-master |7.0.14-linuxkit |#1 SMP PREEMPT Mon Nov 16 18:31:34 UTC 2026 |aarch64",
+     "version": "2023"
+    },
+    "registerIP": "127.0.0.1",
+    "status": "active",
+    "status_code": 0,
+    "version": "Wazuh v4.14.12"
+   },
+   {
+    "configSum": "ab73af41699f13fdd81903b5f23d8d00",
+    "dateAdd": "2026-12-27T09:24:40+00:00",
+    "group": [
+     "default"
+    ],
+    "group_config_status": "synced",
+    "id": "001",
+    "ip": "172.21.0.4",
+    "lastKeepAlive": "2026-12-27T09:25:39+00:00",
+    "manager": "wazuh4-master",
+    "mergedSum": "e7c5c4c31c37ff20e25ba7c05c17a7e9",
+    "name": "web_1.example",
+    "node_name": "wazuh4-master",
+    "os": {
+     "arch": "aarch64",
+     "major": "2023",
+     "name": "Amazon Linux",
+     "platform": "amzn",
+     "uname": "Linux |wazuh4-agent-1 |7.0.14-linuxkit |#1 SMP PREEMPT Mon Nov 16 18:31:34 UTC 2026 |aarch64",
+     "version": "2023"
+    },
+    "registerIP": "any",
+    "status": "active",
+    "status_code": 0,
+    "version": "Wazuh v4.14.12"
+   },
+   {
+    "configSum": "ab73af41699f13fdd81903b5f23d8d00",
+    "dateAdd": "2026-12-27T09:24:40+00:00",
+    "disconnection_time": "2026-12-27T09:25:43+00:00",
+    "group": [
+     "default"
+    ],
+    "group_config_status": "synced",
+    "id": "002",
+    "ip": "172.21.0.6",
+    "lastKeepAlive": "2026-12-27T09:25:41+00:00",
+    "manager": "wazuh4-master",
+    "mergedSum": "e7c5c4c31c37ff20e25ba7c05c17a7e9",
+    "name": "web_3.example",
+    "node_name": "wazuh4-master",
+    "os": {
+     "arch": "aarch64",
+     "major": "2023",
+     "name": "Amazon Linux",
+     "platform": "amzn",
+     "uname": "Linux |wazuh4-agent-3 |7.0.14-linuxkit |#1 SMP PREEMPT Mon Nov 16 18:31:34 UTC 2026 |aarch64",
+     "version": "2023"
+    },
+    "registerIP": "any",
+    "status": "disconnected",
+    "status_code": 3,
+    "version": "Wazuh v4.14.12"
+   },
+   {
+    "configSum": "ab73af41699f13fdd81903b5f23d8d00",
+    "dateAdd": "2026-12-27T09:24:41+00:00",
+    "group": [
+     "default"
+    ],
+    "group_config_status": "synced",
+    "id": "003",
+    "ip": "172.21.0.5",
+    "lastKeepAlive": "2026-12-27T09:25:40+00:00",
+    "manager": "wazuh4-master",
+    "mergedSum": "e7c5c4c31c37ff20e25ba7c05c17a7e9",
+    "name": "web_2.example",
+    "node_name": "wazuh4-master",
+    "os": {
+     "arch": "aarch64",
+     "major": "2023",
+     "name": "Amazon Linux",
+     "platform": "amzn",
+     "uname": "Linux |wazuh4-agent-2 |7.0.14-linuxkit |#1 SMP PREEMPT Mon Nov 16 18:31:34 UTC 2026 |aarch64",
+     "version": "2023"
+    },
+    "registerIP": "any",
+    "status": "active",
+    "status_code": 0,
+    "version": "Wazuh v4.14.12"
+   },
+   {
+    "configSum": "",
+    "dateAdd": "2026-12-27T09:24:54+00:00",
+    "group": [
+     "default"
+    ],
+    "group_config_status": "not synced",
+    "id": "004",
+    "ip": "172.21.0.7",
+    "lastKeepAlive": "2026-12-27T09:25:33+00:00",
+    "manager": "wazuh4-worker",
+    "mergedSum": "x",
+    "name": "old.example",
+    "node_name": "wazuh4-worker",
+    "os": {
+     "arch": "aarch64",
+     "build": "",
+     "codename": "",
+     "major": "2023",
+     "minor": "",
+     "name": "Amazon Linux",
+     "platform": "amzn",
+     "uname": "Linux |wazuh4-agent-4 |7.0.14-linuxkit |#1 SMP PREEMPT Mon Nov 16 18:31:34 UTC 2026 |aarch64",
+     "version": "2023"
+    },
+    "registerIP": "any",
+    "status": "active",
+    "status_code": 0,
+    "version": "Wazuh v4.14.11"
+   },
+   {
+    "dateAdd": "2026-12-27T09:25:43+00:00",
+    "group_config_status": "not synced",
+    "id": "005",
+    "ip": "any",
+    "name": "never-1",
+    "node_name": "unknown",
+    "registerIP": "any",
+    "status": "never_connected",
+    "status_code": 0
+   }
+  ],
+  "failed_items": [],
+  "total_affected_items": 6,
+  "total_failed_items": 0
+ },
+ "error": 0,
+ "message": "All selected agents information was returned"
+}

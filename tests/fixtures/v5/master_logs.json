@@ -1,0 +1,291 @@
+{
+ "data": {
+  "affected_items": [
+   {
+    "wazuh-manager-analysisd": {
+     "all": 67,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 51,
+     "warning": 16
+    }
+   },
+   {
+    "wazuh-manager-analysisd(monitoring)": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-manager-authd": {
+     "all": 13,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 13,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-manager-db": {
+     "all": 2,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 2,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-manager-modulesd": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-manager-modulesd:content-updater": {
+     "all": 2,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 1
+    }
+   },
+   {
+    "wazuh-manager-modulesd:content-updater(monitoring)": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-manager-modulesd:control": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-manager-modulesd:database": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-manager-modulesd:inventory-sync-server": {
+     "all": 6,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 5,
+     "warning": 1
+    }
+   },
+   {
+    "wazuh-manager-modulesd:inventory-sync-server:endpoints": {
+     "all": 4,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 0,
+     "warning": 4
+    }
+   },
+   {
+    "wazuh-manager-modulesd:inventory-sync-server:indexer(monitoring)": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-manager-modulesd:inventory-sync-server:server": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-manager-modulesd:keystore-server": {
+     "all": 2,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 2,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-manager-modulesd:task-manager": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-manager-modulesd:task-manager:http": {
+     "all": 2,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 2,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-manager-modulesd:vulnerability-scanner": {
+     "all": 3,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 3,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-manager-modulesd:vulnerability-scanner(monitoring)": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-manager-modulesd:vulnerability-scanner:server": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-manager-remoted": {
+     "all": 5,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 5,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-manager-remoted:client-keys": {
+     "all": 5,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 5,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-manager-remoted:communication": {
+     "all": 4,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 4,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-manager-remoted:downstream": {
+     "all": 5,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 5,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-manager-remoted:enrollment-endpoint": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 0,
+     "warning": 1
+    }
+   },
+   {
+    "wazuh-manager-remoted:forwarder": {
+     "all": 2,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 0,
+     "warning": 2
+    }
+   },
+   {
+    "wazuh-manager-remoted:http-server": {
+     "all": 4,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 3,
+     "warning": 1
+    }
+   },
+   {
+    "wazuh-manager-remoted:password-key-source": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   },
+   {
+    "wazuh-manager-remoted:remoted-module:admin": {
+     "all": 1,
+     "critical": 0,
+     "debug": 0,
+     "error": 0,
+     "info": 1,
+     "warning": 0
+    }
+   }
+  ],
+  "failed_items": [],
+  "total_affected_items": 28,
+  "total_failed_items": 0
+ },
+ "error": 0,
+ "message": "Log was successfully summarized in specified node"
+}

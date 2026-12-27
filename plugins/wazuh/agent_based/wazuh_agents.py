@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 # Copyright (C) 2024 CheckMK GmbH - License: GNU General Public License v2
-"""Check Plugin: Wazuh Agent Statistics"""
+"""Check plugin: number of Wazuh agents per connection state"""
 
-import json
+from collections.abc import Mapping
+from typing import Any
 
 from cmk.agent_based.v2 import (
     AgentSection,
     CheckPlugin,
+    CheckResult,
+    DiscoveryResult,
     Metric,
     Result,
     Service,
@@ -14,91 +17,51 @@ from cmk.agent_based.v2 import (
     check_levels,
     render,
 )
+from cmk_addons.plugins.wazuh.lib import Section, count, parse_json
 
 
-def parse_wazuh_agents(string_table):
-    """Parse JSON output from special agent."""
-    if not string_table:
-        return None
-    try:
-        return json.loads(string_table[0][0])
-    except (json.JSONDecodeError, IndexError):
-        return None
+def discover_wazuh_agents(section: Section) -> DiscoveryResult:
+    yield Service()
 
 
-def discover_wazuh_agents(section):
-    """Discover the Wazuh Agents service."""
-    if section:
-        yield Service()
+def check_wazuh_agents(params: Mapping[str, Any], section: Section) -> CheckResult:
+    total, active = section["total"], section["active"]
+    disconnected = section["disconnected"]
+    yield Result(state=State.OK, summary=f"Total: {total}, Active: {active}")
+    yield Metric("wazuh_agents_total", total)
+    yield Metric("wazuh_agents_active", active)
 
-
-def check_wazuh_agents(params, section):
-    """Check Wazuh agent statistics."""
-    if not section:
-        yield Result(state=State.UNKNOWN, summary="No data from Wazuh API")
-        return
-
-    active = section.get("active", 0)
-    disconnected = section.get("disconnected", 0)
-    never_connected = section.get("never_connected", 0)
-    pending = section.get("pending", 0)
-    total = section.get("total", 0)
-
-    # Calculate percentages
-    disconnected_pct = (disconnected / total * 100) if total > 0 else 0.0
-
-    # Main status
-    yield Result(
-        state=State.OK,
-        summary=f"Total: {total}, Active: {active}",
-    )
-
-    # Disconnected Agents (absolute)
     yield from check_levels(
         disconnected,
         levels_upper=params.get("levels_disconnected"),
         metric_name="wazuh_agents_disconnected",
         label="Disconnected",
-        render_func=lambda x: str(int(x)),
+        render_func=count,
     )
-
-    # Disconnected Agents (percentage)
     yield from check_levels(
-        disconnected_pct,
+        100.0 * disconnected / total if total else 0.0,
         levels_upper=params.get("levels_disconnected_percent"),
         metric_name="wazuh_agents_disconnected_pct",
-        label="Disconnected",
+        label="Disconnected share",
         render_func=render.percent,
     )
-
-    # Never Connected
     yield from check_levels(
-        never_connected,
+        section["never_connected"],
         levels_upper=params.get("levels_never_connected"),
         metric_name="wazuh_agents_never_connected",
         label="Never connected",
-        render_func=lambda x: str(int(x)),
+        render_func=count,
     )
-
-    # Pending
     yield from check_levels(
-        pending,
+        section["pending"],
         levels_upper=params.get("levels_pending"),
         metric_name="wazuh_agents_pending",
         label="Pending",
-        render_func=lambda x: str(int(x)),
+        render_func=count,
     )
 
-    # Additional metrics
-    yield Metric("wazuh_agents_active", active)
-    yield Metric("wazuh_agents_total", total)
 
-
-agent_section_wazuh_agents = AgentSection(
-    name="wazuh_agents",
-    parse_function=parse_wazuh_agents,
-)
-
+agent_section_wazuh_agents = AgentSection(name="wazuh_agents", parse_function=parse_json)
 
 check_plugin_wazuh_agents = CheckPlugin(
     name="wazuh_agents",

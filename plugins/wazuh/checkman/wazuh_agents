@@ -1,0 +1,13 @@
+title: Wazuh: Agents
+agents: wazuh
+catalog: app/wazuh
+license: GPLv2
+distribution: Andre Eckstein & Elvis Ibrahimi
+description:
+ This check counts the Wazuh agents per connection state.
+
+ Levels can be set for the number and share of disconnected agents, and for
+ agents that never connected or are pending.
+
+discovery:
+ One service is created.

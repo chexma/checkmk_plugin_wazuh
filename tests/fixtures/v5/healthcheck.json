@@ -1,0 +1,61 @@
+{
+ "data": {
+  "affected_items": [
+   {
+    "info": {
+     "ip": "wazuh5-master",
+     "name": "wazuh5-master",
+     "type": "master",
+     "version": "5.0.0"
+    }
+   },
+   {
+    "info": {
+     "ip": "172.21.0.3",
+     "name": "wazuh5-worker",
+     "type": "worker",
+     "version": "5.0.0"
+    },
+    "status": {
+     "last_check_integrity": {
+      "date_end_master": "2026-12-27T09:13:51.383288Z",
+      "date_start_master": "2026-12-27T09:13:51.381399Z"
+     },
+     "last_keep_alive": "2026-12-27T09:13:45.118288Z",
+     "last_sync_agentgroup": {
+      "date_end": "2026-12-27T09:13:56.663603Z",
+      "date_start": "2026-12-27T09:13:56.659588Z",
+      "n_synced_chunks": 1
+     },
+     "last_sync_agentinfo": {
+      "date_end_master": "n/a",
+      "date_start_master": "n/a",
+      "n_synced_chunks": 0
+     },
+     "last_sync_full_agentgroup": {
+      "date_end": "n/a",
+      "date_start": "n/a",
+      "n_synced_chunks": 0
+     },
+     "last_sync_integrity": {
+      "date_end_master": "2026-12-27T09:13:33.371916Z",
+      "date_start_master": "2026-12-27T09:13:33.361517Z",
+      "total_extra_valid": 0,
+      "total_files": {
+       "extra": 0,
+       "missing": 0,
+       "shared": 2
+      }
+     },
+     "sync_agent_info_free": true,
+     "sync_integrity_free": true
+    }
+   }
+  ],
+  "failed_items": [],
+  "total_affected_items": 2,
+  "total_failed_items": 0
+ },
+ "error": 0,
+ "message": "All selected nodes healthcheck information was returned"
+}

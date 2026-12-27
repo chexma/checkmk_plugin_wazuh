@@ -1,0 +1,129 @@
+"""Rulesets, special agent call, graphing and man pages."""
+
+import re
+from pathlib import Path
+
+import pytest
+from cmk.rulesets.v1.form_specs import Dictionary, SimpleLevels, TimeSpan
+from cmk.rulesets.v1.rule_specs import CheckParameters, HostAndItemCondition
+from cmk.server_side_calls.v1 import HostConfig, IPv4Config, Secret
+from cmk_addons.plugins.wazuh.graphing import wazuh as graphing
+from cmk_addons.plugins.wazuh.rulesets import check_params, special_agent
+from cmk_addons.plugins.wazuh.server_side_calls.special_agent import special_agent_wazuh
+
+PLUGIN = Path(__file__).parent.parent / "plugins/wazuh"
+RULES = {
+    spec.name: spec
+    for name, spec in vars(check_params).items()
+    if name.startswith("rule_spec_") and isinstance(spec, CheckParameters)
+}
+CHECKS = {
+    path.stem: path.read_text() for path in sorted((PLUGIN / "agent_based").glob("wazuh_*.py"))
+}
+
+
+def test_every_check_has_a_man_page():
+    for name in CHECKS:
+        page = (PLUGIN / "checkman" / name).read_text()
+        for field in ("title:", "agents:", "catalog:", "license:", "distribution:", "description:"):
+            assert re.search(rf"^{field}", page, re.M), f"{name}: {field}"
+        assert ("%s" in CHECKS[name]) == bool(re.search(r"^item:", page, re.M)), name
+
+
+def test_rules_and_checks_match():
+    used = set(re.findall(r'check_ruleset_name="(\w+)"', "".join(CHECKS.values())))
+    assert used == set(RULES)
+    for name, code in CHECKS.items():
+        if name in RULES:
+            has_item = isinstance(RULES[name].condition, HostAndItemCondition)
+            assert has_item == ("%s" in code), name
+
+
+def test_every_metric_is_defined_and_used():
+    defined = {m.name for n, m in vars(graphing).items() if n.startswith("metric_")}
+    code = "".join(CHECKS.values()) + (PLUGIN / "agent_based/wazuh_daemon_stats.py").read_text()
+    emitted = set(re.findall(r'Metric\(\s*"(wazuh_\w+)"', code))
+    emitted |= set(re.findall(r'metric_name="(wazuh_\w+)"', code))
+    emitted |= set(re.findall(r'"(wazuh_\w+_rate)"', code))
+    emitted |= {f"wazuh_tasks_{s}" for s in ("in_progress", "pending", "done")}
+    emitted |= {"wazuh_rules_total", "wazuh_decoders_total", "wazuh_tls_remaining_validity"}
+    emitted |= {"wazuh_remoted_queue_usage", "wazuh_analysisd_queue_usage"}
+    assert emitted == defined
+
+
+@pytest.mark.parametrize(
+    "rule, key", [("wazuh_agent", "levels_keepalive_age"), ("wazuh_syscheck", "scan_age_levels")]
+)
+def test_saved_levels_in_whole_seconds_still_load(rule, key):
+    form = RULES[rule].parameter_form().elements[key].parameter_form
+    assert isinstance(form, SimpleLevels) and isinstance(form.form_spec_template, TimeSpan)
+    migrated = form.migrate(("fixed", (3600, 86400)))
+    assert migrated == ("fixed", (3600.0, 86400.0))
+    assert all(isinstance(v, float) for v in migrated[1])
+    assert form.migrate(("no_levels", None)) == ("no_levels", None)
+
+
+def test_rule_keys_of_0_0_5_still_exist():
+    form = special_agent.rule_spec_wazuh.parameter_form()
+    assert isinstance(form, Dictionary)
+    assert {
+        "port",
+        "username",
+        "password",
+        "no_cert_check",
+        "timeout",
+        "piggyback_agents",
+        "piggyback_all_agents",
+        "piggyback_sca",
+        "piggyback_syscheck",
+    } <= set(form.elements)
+
+
+def command(params, ip="192.0.2.1"):
+    host = HostConfig(name="wazuh.example", ipv4_config=IPv4Config(address=ip) if ip else None)
+    (cmd,) = special_agent_wazuh(params, host)
+    return list(cmd.command_arguments)
+
+
+def test_command_minimal():
+    secret = Secret(0)
+    args = command({"username": "monitoring", "password": secret})
+    assert args[args.index("--password-id") + 1] is secret
+    assert args[args.index("--hostname") + 1] == "192.0.2.1"
+    assert "--password" not in args
+
+
+def test_command_options():
+    params = {
+        "username": "u",
+        "password": Secret(0),
+        "address": "master.example",
+        "node": "worker-1",
+        "port": 55001,
+        "no_cert_check": True,
+        "piggyback_all_agents": True,
+        "piggyback_sca": False,
+    }
+    args = command(params)
+    assert args[args.index("--hostname") + 1] == "master.example"
+    assert args[args.index("--node") + 1] == "worker-1"
+    assert args[args.index("--port") + 1] == "55001"
+    assert "--no-cert-check" in args and "--piggyback-all-agents" in args
+    assert "--piggyback-sca" not in args
+
+
+def test_command_host_without_ip_uses_its_name():
+    args = command({"username": "u", "password": Secret(0)}, ip=None)
+    assert args[args.index("--hostname") + 1] == "wazuh.example"
+
+
+def test_package_lists_all_files():
+    manifest = eval((PLUGIN.parent.parent / "package").read_text())  # noqa: S307
+    listed = set(manifest["files"]["cmk_addons_plugins"])
+    existing = {
+        str(path.relative_to(PLUGIN.parent))
+        for path in PLUGIN.rglob("*")
+        if path.is_file() and path.suffix != ".pyc" and not path.name.startswith(".")
+    }
+    assert listed == existing
+    assert manifest["version.min_required"] == "2.5.0"

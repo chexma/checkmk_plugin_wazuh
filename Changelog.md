@@ -1,5 +1,28 @@
 # CHANGELOG
 
+- **1.0.1** - 27.12.2026 - Fewer false alarms
+  - Wazuh Logs: warnings no longer alert by default, levels can still be set by rule
+
+- **1.0.0** - 27.12.2026 - Wazuh 5.0, Checkmk 2.5
+  - Support for Wazuh 5.0 next to 4.14; the version is detected automatically
+  - Requires Checkmk 2.5
+  - New services: Wazuh Node Readiness and Wazuh Agent TLS Certificate (5.0)
+  - New options: API address and cluster node, e.g. to monitor workers through the master
+  - The password is handed over through the password store, not on the command line
+  - Wazuh API: WARN with endpoint and reason if single queries fail; before, they were dropped silently
+  - Wazuh Agents: missing permission to read agents is reported instead of "0 agents, OK"
+  - Wazuh Daemon: counters are shown as rates (new metric names), wazuh-db shows the time per query
+  - Wazuh Daemon: queue usage is a real percentage; analysisd was too low by a factor of 100, remoted a number of messages
+  - Wazuh Cluster: removed the check of the "extra-valid" sync, which the API does not report
+  - Wazuh Syscheck: the levels also apply to a scan that does not finish
+  - Wazuh Manager: a required process that is not reported is CRIT
+  - Wazuh Tasks: timed out tasks count as failed
+  - All agents are read, not only the first 500
+  - When the request limit of the API is reached, no further agents are queried and the service Wazuh API reports it
+  - Rules for daemons and SCA can be limited to single items
+  - Man pages for all checks
+  - Tests on recorded answers of Wazuh 4.14.12 and 5.0.0
+
 - **0.0.5** - 07.10.2026 - Bug fix, maintenance
   - Fixed Wazuh Cluster always reporting "disabled": `GET /cluster/status` returns `data.enabled`, not `data.affected_items[0].enabled`
   - Wazuh Cluster: node name and type now come from `GET /cluster/local/info`

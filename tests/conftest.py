@@ -1,11 +1,35 @@
+import copy
 import importlib.machinery
 import importlib.util
 import json
+import re
 from pathlib import Path
 
 import pytest
 
 AGENT_PATH = Path(__file__).parent.parent / "plugins/wazuh/libexec/agent_wazuh"
+FIXTURES = Path(__file__).parent / "fixtures"
+
+# Recorded with tests/integration/record.sh from a master (001-004) and a worker
+PATHS = {
+    "/": "info",
+    "/cluster/status": "cluster_status",
+    "/cluster/local/info": "local_info",
+    "/cluster/healthcheck": "healthcheck",
+    "/agents/summary/status": "agents_summary",
+    "/agents": "agents",
+    "/agents/outdated": "outdated",
+    "/rules": "rules",
+    "/decoders": "decoders",
+    "/tasks/status": "tasks",
+}
+SUFFIXES = {
+    "info": "info",
+    "status": "status",
+    "daemons/stats": "daemons",
+    "logs/summary": "logs",
+    "daemons/remoted/tls": "tls",
+}
 
 
 @pytest.fixture(scope="session")
@@ -16,6 +40,24 @@ def agent():
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     return module
+
+
+def load_fixture(major, name):
+    return json.loads((FIXTURES / f"v{major}" / f"{name}.json").read_text())
+
+
+def fixture_name(path):
+    if path in PATHS:
+        return PATHS[path]
+    if match := re.fullmatch(r"/manager/(.+)", path):
+        return f"manager_{SUFFIXES[match[1]]}"
+    if match := re.fullmatch(r"/cluster/wazuh\d-(master|worker)/(.+)", path):
+        return f"{match[1]}_{SUFFIXES[match[2]]}"
+    if re.fullmatch(r"/sca/\d+", path):
+        return "sca_001"
+    if re.fullmatch(r"/syscheck/\d+/last_scan", path):
+        return "syscheck_001"
+    raise AssertionError(f"no recorded answer for {path}")
 
 
 def parse_agent_output(text):
@@ -39,24 +81,30 @@ def parse_agent_output(text):
 
 
 @pytest.fixture
-def run_output(capsys):
-    """Call an agent output function and return the parsed sections."""
+def run_agent(agent, monkeypatch, capsys):
+    """Run main() against the recorded answers of one Wazuh major version.
 
-    def _run(func, *args, **kwargs):
-        func(*args, **kwargs)
-        return parse_agent_output(capsys.readouterr().out)
+    overrides: {path: answer dict or WazuhError to raise}
+    Returns {(host, section): data}; the requested paths are in run_agent.requests.
+    """
 
-    return _run
+    def _run(major, *options, overrides=None):
+        _run.requests = []
 
+        def get(_self, path, params=None):
+            _run.requests.append(path)
+            answer = (overrides or {}).get(path)
+            if isinstance(answer, Exception):
+                raise answer
+            return copy.deepcopy(answer) if answer else load_fixture(major, fixture_name(path))
 
-@pytest.fixture
-def section_json(run_output):
-    """Call an agent output function that writes one section and return its JSON."""
-
-    def _run(func, *args, **kwargs):
-        sections = run_output(func, *args, **kwargs)
-        assert len(sections) == 1
-        ((_key, string_table),) = sections.items()
-        return json.loads(string_table[0][0])
+        monkeypatch.setattr(agent.WazuhClient, "get", get)
+        code = agent.main(["--hostname", "wazuh", "--password", "x", *options])
+        captured = capsys.readouterr()
+        _run.stderr = captured.err
+        _run.code = code
+        return {
+            key: json.loads(table[0][0]) for key, table in parse_agent_output(captured.out).items()
+        }
 
     return _run

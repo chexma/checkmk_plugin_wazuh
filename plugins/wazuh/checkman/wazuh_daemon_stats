@@ -1,0 +1,18 @@
+title: Wazuh: Daemon Statistics
+agents: wazuh
+catalog: app/wazuh
+license: GPLv2
+distribution: Andre Eckstein & Elvis Ibrahimi
+description:
+ This check shows statistics of the daemons remoted, analysisd and wazuh-db:
+ uptime, traffic, events, dropped events, alerts and queries per second.
+
+ Levels can be set for the usage of the fullest queue of a daemon (default: 70
+ and 90 percent). Wazuh drops events when a queue is full. Rates are shown from
+ the second check on, and again after a restart of the daemon.
+
+item:
+ The name of the daemon, e.g. {wazuh-analysisd}.
+
+discovery:
+ One service is created per daemon.

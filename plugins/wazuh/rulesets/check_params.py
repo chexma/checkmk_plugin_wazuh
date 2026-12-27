@@ -2,6 +2,8 @@
 # Copyright (C) 2024 CheckMK GmbH - License: GNU General Public License v2
 """Check Parameter Rulesets for Wazuh"""
 
+from typing import Any
+
 from cmk.rulesets.v1 import Help, Title
 from cmk.rulesets.v1.form_specs import (
     DefaultValue,
@@ -11,12 +13,33 @@ from cmk.rulesets.v1.form_specs import (
     Integer,
     LevelDirection,
     List,
+    ServiceState,
     SimpleLevels,
     SingleChoice,
     SingleChoiceElement,
     String,
+    TimeMagnitude,
+    TimeSpan,
 )
-from cmk.rulesets.v1.rule_specs import CheckParameters, HostCondition, Topic
+from cmk.rulesets.v1.rule_specs import (
+    CheckParameters,
+    HostAndItemCondition,
+    HostCondition,
+    Topic,
+)
+
+
+def _levels_to_float(value: object) -> Any:
+    """Versions up to 0.0.5 stored time spans as whole seconds."""
+    match value:
+        case ("fixed", (warn, crit)):
+            return ("fixed", (float(warn), float(crit)))
+    return value
+
+
+_TIME_SPAN = TimeSpan(
+    displayed_magnitudes=[TimeMagnitude.DAY, TimeMagnitude.HOUR, TimeMagnitude.MINUTE]
+)
 
 # ============================================================================
 # Wazuh Agents Summary
@@ -95,8 +118,8 @@ def _wazuh_manager_form():
         title=Title("Wazuh Manager Settings"),
         help_text=Help(
             "Configure which Wazuh Manager processes are required to be running. "
-            "By default, critical processes like wazuh-analysisd, wazuh-remoted, "
-            "wazuh-syscheckd, etc. are required."
+            "By default, these are analysisd, remoted, modulesd and db, on Wazuh 4.x also "
+            "syscheckd, logcollector and execd, on Wazuh 5.0 also clusterd."
         ),
         elements={
             "required_processes": DictElement(
@@ -105,7 +128,9 @@ def _wazuh_manager_form():
                     title=Title("Required processes"),
                     help_text=Help(
                         "List of Wazuh processes that must be running. "
-                        "If any of these is stopped, the check will go CRITICAL."
+                        "If any of these is stopped or missing, the check will go CRITICAL. "
+                        "Use the names shown in the service, e.g. <tt>wazuh-remoted</tt>. "
+                        "Processes that Wazuh 5.0 no longer has are ignored there."
                     ),
                     element_template=String(title=Title("Process name")),
                 ),
@@ -195,12 +220,13 @@ def _wazuh_agent_form():
                 parameter_form=SimpleLevels(
                     title=Title("Last keepalive age"),
                     help_text=Help(
-                        "Age of the last keepalive signal in seconds. "
+                        "Time since the last keepalive signal. "
                         "Alert if the agent hasn't reported in too long."
                     ),
-                    form_spec_template=Integer(unit_symbol="s"),
+                    form_spec_template=_TIME_SPAN,
+                    migrate=_levels_to_float,
                     level_direction=LevelDirection.UPPER,
-                    prefill_fixed_levels=DefaultValue(value=(3600, 86400)),
+                    prefill_fixed_levels=DefaultValue(value=(3600.0, 86400.0)),
                 ),
             ),
         },
@@ -230,7 +256,7 @@ def _wazuh_daemon_stats_form():
                 required=False,
                 parameter_form=SimpleLevels(
                     title=Title("Queue usage"),
-                    help_text=Help("Percentage of queue usage"),
+                    help_text=Help("Usage of the fullest queue of the daemon"),
                     form_spec_template=Float(unit_symbol="%"),
                     level_direction=LevelDirection.UPPER,
                     prefill_fixed_levels=DefaultValue(value=(70.0, 90.0)),
@@ -245,7 +271,7 @@ rule_spec_wazuh_daemon_stats = CheckParameters(
     title=Title("Wazuh Daemon Statistics"),
     topic=Topic.APPLICATIONS,
     parameter_form=_wazuh_daemon_stats_form,
-    condition=HostCondition(),
+    condition=HostAndItemCondition(item_title=Title("Daemon")),
 )
 
 
@@ -263,7 +289,7 @@ def _wazuh_logs_form():
                 required=False,
                 parameter_form=SimpleLevels(
                     title=Title("Error log entries"),
-                    help_text=Help("Number of error log entries"),
+                    help_text=Help("Number of errors among the latest 2000 log entries"),
                     form_spec_template=Integer(),
                     level_direction=LevelDirection.UPPER,
                     prefill_fixed_levels=DefaultValue(value=(1, 10)),
@@ -273,7 +299,10 @@ def _wazuh_logs_form():
                 required=False,
                 parameter_form=SimpleLevels(
                     title=Title("Warning log entries"),
-                    help_text=Help("Number of warning log entries"),
+                    help_text=Help(
+                        "Number of warnings among the latest 2000 log entries. By default, "
+                        "warnings do not alert: Wazuh logs many of them in normal operation."
+                    ),
                     form_spec_template=Integer(),
                     level_direction=LevelDirection.UPPER,
                     prefill_fixed_levels=DefaultValue(value=(10, 50)),
@@ -378,7 +407,7 @@ def _wazuh_tasks_form():
                 required=False,
                 parameter_form=SimpleLevels(
                     title=Title("Failed tasks"),
-                    help_text=Help("Number of failed tasks"),
+                    help_text=Help("Number of failed and timed out tasks"),
                     form_spec_template=Integer(),
                     level_direction=LevelDirection.UPPER,
                     prefill_fixed_levels=DefaultValue(value=(1, 5)),
@@ -438,7 +467,7 @@ rule_spec_wazuh_sca = CheckParameters(
     title=Title("Wazuh SCA"),
     topic=Topic.APPLICATIONS,
     parameter_form=_wazuh_sca_form,
-    condition=HostCondition(),
+    condition=HostAndItemCondition(item_title=Title("Policy ID")),
 )
 
 
@@ -456,13 +485,11 @@ def _wazuh_syscheck_form():
                 required=False,
                 parameter_form=SimpleLevels(
                     title=Title("Scan age"),
-                    help_text=Help(
-                        "Alert if the last syscheck scan is older than these thresholds "
-                        "(in seconds)."
-                    ),
-                    form_spec_template=Integer(unit_symbol="s"),
+                    help_text=Help("Alert if the last syscheck scan is older than this."),
+                    form_spec_template=_TIME_SPAN,
+                    migrate=_levels_to_float,
                     level_direction=LevelDirection.UPPER,
-                    prefill_fixed_levels=DefaultValue(value=(86400, 172800)),
+                    prefill_fixed_levels=DefaultValue(value=(86400.0, 172800.0)),
                 ),
             ),
         },
@@ -474,5 +501,75 @@ rule_spec_wazuh_syscheck = CheckParameters(
     title=Title("Wazuh Syscheck"),
     topic=Topic.APPLICATIONS,
     parameter_form=_wazuh_syscheck_form,
+    condition=HostCondition(),
+)
+
+
+# ============================================================================
+# Wazuh Node Readiness (5.0)
+# ============================================================================
+
+
+def _wazuh_readiness_form():
+    return Dictionary(
+        title=Title("Wazuh Node Readiness Settings"),
+        elements={
+            "state_not_ready": DictElement(
+                required=False,
+                parameter_form=ServiceState(
+                    title=Title("State when a daemon is not ready"),
+                    help_text=Help(
+                        "A daemon can run without being ready, for example while the indexer is "
+                        "unreachable or threat intelligence content is still being downloaded."
+                    ),
+                    prefill=DefaultValue(ServiceState.WARN),
+                ),
+            ),
+        },
+    )
+
+
+rule_spec_wazuh_readiness = CheckParameters(
+    name="wazuh_readiness",
+    title=Title("Wazuh Node Readiness"),
+    topic=Topic.APPLICATIONS,
+    parameter_form=_wazuh_readiness_form,
+    condition=HostCondition(),
+)
+
+
+# ============================================================================
+# Wazuh Agent TLS Certificate (5.0)
+# ============================================================================
+
+
+def _wazuh_tls_form():
+    return Dictionary(
+        title=Title("Wazuh Agent TLS Certificate Settings"),
+        elements={
+            "levels_remaining": DictElement(
+                required=False,
+                parameter_form=SimpleLevels(
+                    title=Title("Remaining validity"),
+                    help_text=Help(
+                        "Applies to the certificate that the node presents to its agents and to "
+                        "the CA that signed it. Agents lose their connection when it expires."
+                    ),
+                    form_spec_template=TimeSpan(
+                        displayed_magnitudes=[TimeMagnitude.DAY, TimeMagnitude.HOUR]
+                    ),
+                    level_direction=LevelDirection.LOWER,
+                    prefill_fixed_levels=DefaultValue(value=(30 * 86400.0, 7 * 86400.0)),
+                ),
+            ),
+        },
+    )
+
+
+rule_spec_wazuh_tls = CheckParameters(
+    name="wazuh_tls",
+    title=Title("Wazuh Agent TLS Certificate"),
+    topic=Topic.APPLICATIONS,
+    parameter_form=_wazuh_tls_form,
     condition=HostCondition(),
 )

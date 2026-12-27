@@ -1,132 +1,108 @@
 #!/usr/bin/env python3
 # Copyright (C) 2024 CheckMK GmbH - License: GNU General Public License v2
-"""Check Plugin: Wazuh Manager Processes"""
+"""Check plugin: processes of the Wazuh manager"""
 
-import json
+from collections.abc import Mapping
+from typing import Any
 
 from cmk.agent_based.v2 import (
     AgentSection,
     CheckPlugin,
+    CheckResult,
+    DiscoveryResult,
     Result,
     Service,
     State,
 )
+from cmk_addons.plugins.wazuh.lib import Section, parse_json
 
-# Critical processes that must be running
-DEFAULT_REQUIRED_PROCESSES = [
-    "wazuh-analysisd",
-    "wazuh-remoted",
-    "wazuh-syscheckd",
-    "wazuh-logcollector",
-    "wazuh-modulesd",
-    "wazuh-db",
-    "wazuh-execd",
-]
+# Processes that must run unless the rule names others. In 5.0, authd only
+# enrolls new agents and can be switched off. apid answers the query itself.
+REQUIRED = {
+    4: (
+        "wazuh-analysisd",
+        "wazuh-remoted",
+        "wazuh-syscheckd",
+        "wazuh-logcollector",
+        "wazuh-modulesd",
+        "wazuh-db",
+        "wazuh-execd",
+    ),
+    5: (
+        "wazuh-analysisd",
+        "wazuh-remoted",
+        "wazuh-modulesd",
+        "wazuh-db",
+        "wazuh-clusterd",
+    ),
+}
 
-# Optional processes (can be stopped)
-OPTIONAL_PROCESSES = {
-    "wazuh-dbd",
-    "wazuh-reportd",
-    "wazuh-maild",
+# Processes of the 4.x manager that 5.0 does not have. Rules written for 4.x
+# may still name them.
+REMOVED_IN_5 = {
     "wazuh-agentlessd",
-    "wazuh-integratord",
     "wazuh-csyslogd",
+    "wazuh-dbd",
+    "wazuh-execd",
+    "wazuh-integratord",
+    "wazuh-logcollector",
+    "wazuh-maild",
     "wazuh-monitord",
-    "wazuh-authd",
-    "wazuh-clusterd",
-    "wazuh-apid",
+    "wazuh-reportd",
+    "wazuh-syscheckd",
 }
 
 
-def parse_wazuh_manager(string_table):
-    """Parse JSON output from special agent."""
-    if not string_table:
-        return None
-    try:
-        return json.loads(string_table[0][0])
-    except (json.JSONDecodeError, IndexError):
-        return None
+def discover_wazuh_manager(section: Section) -> DiscoveryResult:
+    yield Service()
 
 
-def discover_wazuh_manager(section):
-    """Discover the Wazuh Manager service."""
-    if section:
-        yield Service()
-
-
-def check_wazuh_manager(params, section):
-    """Check Wazuh Manager process status."""
-    if not section:
-        yield Result(state=State.UNKNOWN, summary="No data from Wazuh API")
+def check_wazuh_manager(params: Mapping[str, Any], section: Section) -> CheckResult:
+    if node := section.get("not_connected"):
+        yield Result(state=State.CRIT, summary=f"Node {node} is not connected to the cluster")
         return
 
-    running = []
-    stopped = []
-    failed_required = []
+    processes = section["processes"]
+    major = section["major"]
+    required = {
+        name.replace("wazuh-manager-", "wazuh-")
+        for name in params.get("required_processes", REQUIRED[major])
+    }
+    removed = required & REMOVED_IN_5 - set(processes) if major >= 5 else set()
+    failed = {
+        name: processes.get(name, "not reported")
+        for name in sorted(required - removed)
+        if processes.get(name) != "running"
+    }
+    running = sum(1 for state in processes.values() if state == "running")
 
-    # Get required processes from params or use defaults
-    required = set(params.get("required_processes", DEFAULT_REQUIRED_PROCESSES))
-
-    for process, status in section.items():
-        if status == "running":
-            running.append(process)
-        else:
-            stopped.append(process)
-            if process in required:
-                failed_required.append(process)
-
-    # Determine overall status
-    if failed_required:
-        state = State.CRIT
-        summary = f"{len(failed_required)} required process(es) stopped"
-    else:
-        state = State.OK
-        summary = f"{len(running)} processes running"
-
-    yield Result(state=state, summary=summary)
-
-    # Show failed required processes
-    if failed_required:
+    yield Result(state=State.OK, summary=f"{running} processes running")
+    if failed:
         yield Result(
             state=State.CRIT,
-            summary=f"Stopped required: {', '.join(sorted(failed_required))}",
+            summary="Required but not running: "
+            + ", ".join(f"{name} ({state})" for name, state in failed.items()),
         )
-
-    # Show stopped optional processes (informational)
-    optional_stopped = [p for p in stopped if p not in required]
-    if optional_stopped:
+    if removed:
         yield Result(
             state=State.OK,
-            notice=f"Stopped optional: {', '.join(sorted(optional_stopped))}",
+            notice=f"Required by the rule, but not part of Wazuh {major}: "
+            + ", ".join(sorted(removed)),
+        )
+    for name, state in sorted(processes.items()):
+        yield Result(
+            state=State.OK,
+            notice=f"{name}: {state}{' (required)' if name in required else ''}",
         )
 
-    # Detailed list of all processes
-    details_lines = ["Process Status:"]
-    for process in sorted(section.keys()):
-        status = section[process]
-        marker = "[OK]" if status == "running" else "[STOPPED]"
-        required_marker = " (required)" if process in required else ""
-        details_lines.append(f"  {marker} {process}{required_marker}")
 
-    yield Result(
-        state=State.OK,
-        notice="\n".join(details_lines),
-    )
-
-
-agent_section_wazuh_manager = AgentSection(
-    name="wazuh_manager",
-    parse_function=parse_wazuh_manager,
-)
-
+agent_section_wazuh_manager = AgentSection(name="wazuh_manager", parse_function=parse_json)
 
 check_plugin_wazuh_manager = CheckPlugin(
     name="wazuh_manager",
     service_name="Wazuh Manager",
     discovery_function=discover_wazuh_manager,
     check_function=check_wazuh_manager,
-    check_default_parameters={
-        "required_processes": DEFAULT_REQUIRED_PROCESSES,
-    },
+    check_default_parameters={},
     check_ruleset_name="wazuh_manager",
 )

@@ -1,0 +1,11 @@
+title: Wazuh: Outdated Agents
+agents: wazuh
+catalog: app/wazuh
+license: GPLv2
+distribution: Andre Eckstein & Elvis Ibrahimi
+description:
+ This check counts the Wazuh agents that are older than the manager. Levels can
+ be configured. The details list up to 20 of them.
+
+discovery:
+ One service is created.

@@ -1,0 +1,60 @@
+{
+ "data": {
+  "affected_items": [
+   {
+    "available": true,
+    "ca_bundle": {
+     "certificates": [
+      {
+       "fingerprint": "x509-sha256:0ebe0eca838a5ca98c7e34cabbd0fd551f1b6c9ce8dff0c9e74840201a9139f2",
+       "issuer": "CN=wazuh5-test-ca",
+       "not_after": "2036-12-24T09:11:14Z",
+       "not_after_ts": 2113722674,
+       "not_before": "2026-12-27T09:11:14Z",
+       "not_before_ts": 1798362674,
+       "seconds_until_expiry": 315359832,
+       "serial": "0x247b46bceb8a73c897c299000169c6cc20ef1722",
+       "signs_active_leaf": true,
+       "subject": "CN=wazuh5-test-ca"
+      }
+     ],
+     "certificates_count": 1,
+     "certificates_limit": 6,
+     "chain_valid": true,
+     "content_sha256": "0ebe0eca838a5ca98c7e34cabbd0fd551f1b6c9ce8dff0c9e74840201a9139f2",
+     "matches_active_leaf": true,
+     "path": "/etc/wazuh-manager/certs/root-ca.pem",
+     "publication": 0,
+     "publication_vouched": false,
+     "serialized_bytes": 1127,
+     "serialized_bytes_limit": 8191
+    },
+    "evaluated_at": "2026-12-27T09:14:02Z",
+    "evaluated_at_ts": 1798362842,
+    "listener": {
+     "fingerprint": "x509-sha256:8da9c079a2067f616804c6108a219e3996ff1efc680676474a2c34bf15a7c413",
+     "issuer": "CN=wazuh5-test-ca",
+     "loaded_at": "2026-12-27T09:11:34Z",
+     "loaded_at_ts": 1798362694,
+     "not_after": "2027-12-27T09:11:14Z",
+     "not_after_ts": 1829898674,
+     "not_before": "2026-12-27T09:11:14Z",
+     "not_before_ts": 1798362674,
+     "path": "/etc/wazuh-manager/certs/remoted.pem",
+     "sans": [
+      "wazuh5-worker"
+     ],
+     "seconds_until_expiry": 31535832,
+     "serial": "0x4cec503f7474ac0f10e57009fc8dbbb26bbd82c2",
+     "subject": "CN=wazuh5-worker"
+    },
+    "node": "wazuh5-worker"
+   }
+  ],
+  "failed_items": [],
+  "total_affected_items": 1,
+  "total_failed_items": 0
+ },
+ "error": 0,
+ "message": "TLS certificate information was returned in specified node"
+}
