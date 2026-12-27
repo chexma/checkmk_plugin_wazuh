@@ -101,7 +101,7 @@ def run_agent(agent, monkeypatch, capsys):
         monkeypatch.setattr(agent.WazuhClient, "get", get)
         code = agent.main(["--hostname", "wazuh", "--password", "x", *options])
         captured = capsys.readouterr()
-        _run.stderr = captured.err
+        _run.stdout, _run.stderr = captured.out, captured.err
         _run.code = code
         return {
             key: json.loads(table[0][0]) for key, table in parse_agent_output(captured.out).items()

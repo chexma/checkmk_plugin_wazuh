@@ -2,7 +2,7 @@
 # Copyright (C) 2024 CheckMK GmbH - License: GNU General Public License v2
 """Ruleset for Wazuh Special Agent"""
 
-from cmk.rulesets.v1 import Help, Title
+from cmk.rulesets.v1 import Help, Message, Title
 from cmk.rulesets.v1.form_specs import (
     BooleanChoice,
     DefaultValue,
@@ -36,7 +36,12 @@ def _formspec():
                         "of the host. Set this if the TLS certificate of the API is only valid "
                         "for a host name, or to query a worker node through the master."
                     ),
-                    custom_validate=(validators.LengthInRange(min_value=1),),
+                    custom_validate=(
+                        validators.MatchRegex(
+                            r"[^\s/]+\Z",
+                            Message("Enter only the host name or IP address, without https://"),
+                        ),
+                    ),
                 ),
             ),
             "node": DictElement(
@@ -69,6 +74,7 @@ def _formspec():
                     title=Title("API Username"),
                     help_text=Help("Username for Wazuh API authentication"),
                     prefill=DefaultValue("wazuh"),
+                    custom_validate=(validators.LengthInRange(min_value=1),),
                 ),
             ),
             "password": DictElement(
@@ -106,7 +112,9 @@ def _formspec():
                     help_text=Help(
                         "Generate piggyback host data for agents that are not active "
                         "(disconnected, never connected, pending). "
-                        "This creates separate hosts in CheckMK for these agents."
+                        "This creates separate hosts in CheckMK for these agents. "
+                        "The data ends as soon as an agent is active again. To monitor hosts "
+                        "permanently, also include the active agents."
                     ),
                     prefill=DefaultValue(False),
                 ),
@@ -130,6 +138,8 @@ def _formspec():
                         "Fetch Security Configuration Assessment (SCA) results "
                         "for each agent and include in piggyback data. "
                         "Creates per-policy services on piggyback hosts. "
+                        "Only active agents have this data, so this needs the option "
+                        "<i>Include active agents in piggyback</i>. "
                         "This takes one query per active agent. The API allows "
                         "300 queries per minute by default; raise "
                         "<tt>max_request_per_minute</tt> in Wazuh for more than about 140 agents."
@@ -144,6 +154,8 @@ def _formspec():
                     help_text=Help(
                         "Fetch File Integrity Monitoring (Syscheck) scan status "
                         "for each agent and include in piggyback data. "
+                        "Only active agents have this data, so this needs the option "
+                        "<i>Include active agents in piggyback</i>. "
                         "This takes one query per active agent. The API allows "
                         "300 queries per minute by default; raise "
                         "<tt>max_request_per_minute</tt> in Wazuh for more than about 140 agents."

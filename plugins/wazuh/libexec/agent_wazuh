@@ -21,6 +21,10 @@ from cmk.password_store.v1_unstable import parser_add_secret_option, resolve_sec
 
 SUPPORTED_MAJOR_VERSIONS = (4, 5)
 PAGE_SIZE = 500
+# Checkmk stops an agent after 60 seconds and then has no data at all. An API
+# that hangs must not use that up with one full timeout per query.
+TIMEOUT_AFTER_TIMEOUT = 5
+MAX_TIMEOUTS = 2
 
 
 class WazuhError(Exception):
@@ -45,6 +49,7 @@ class WazuhClient:
         self.base_url = f"https://{host}:{port}"
         self._auth = (username, password)
         self._timeout = timeout
+        self._timeouts = 0
         self._logged_in = False
         self.partial_errors: list[dict[str, str]] = []
         self._verify = verify
@@ -53,20 +58,28 @@ class WazuhClient:
             urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
     def _send(self, method: str, path: str, **kwargs: Any) -> requests.Response:
+        if self._timeouts >= MAX_TIMEOUTS:
+            raise NoAnswer(f"not queried after {self._timeouts} timeouts")
+        timeout = min(self._timeout, TIMEOUT_AFTER_TIMEOUT) if self._timeouts else self._timeout
         try:
             # Not Session.verify: REQUESTS_CA_BUNDLE, set in every site, overrides it
             return self.session.request(
                 method,
                 f"{self.base_url}{path}",
-                timeout=self._timeout,
+                timeout=timeout,
                 verify=self._verify,
                 **kwargs,
             )
         except requests.exceptions.SSLError as exc:
             raise WazuhError(f"TLS error for {self.base_url}: {exc}") from exc
         except requests.exceptions.Timeout as exc:
-            raise NoAnswer(f"Timeout after {self._timeout}s: {self.base_url}{path}") from exc
-        except requests.exceptions.RequestException as exc:
+            self._timeouts += 1
+            raise NoAnswer(f"Timeout after {timeout}s: {self.base_url}{path}") from exc
+        except UnicodeEncodeError as exc:  # its text shows a part of the password
+            raise WazuhError(
+                "user name or password contain characters that the Wazuh API cannot read"
+            ) from exc
+        except (requests.exceptions.RequestException, ValueError) as exc:  # ValueError: bad address
             raise WazuhError(f"Cannot connect to {self.base_url}: {exc}") from exc
 
     @staticmethod
@@ -93,7 +106,8 @@ class WazuhClient:
             )
         except WazuhError as exc:
             raise type(exc)(f"Login failed: {exc}") from exc
-        token = (body.get("data") or {}).get("token")
+        data = body.get("data")
+        token = data.get("token") if isinstance(data, dict) else None
         if not token:
             raise WazuhError("Login failed: the API sent no token")
         self.session.headers["Authorization"] = f"Bearer {token}"
@@ -111,8 +125,15 @@ class WazuhClient:
     def data(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         """The 'data' object. Raises if the API reports only failed items."""
         data = self.get(path, params).get("data") or {}
+        if not isinstance(data, dict):
+            raise WazuhError("unexpected answer: 'data' is not an object")
+        for key in ("affected_items", "failed_items"):
+            items = data.get(key) or []
+            if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+                raise WazuhError(f"unexpected answer: '{key}' is not a list of objects")
         if failed := data.get("failed_items") or []:
-            message = str((failed[0].get("error") or {}).get("message", "unknown error"))
+            error = failed[0].get("error")
+            message = str(error.get("message") if isinstance(error, dict) else error)
             if not data.get("affected_items"):
                 raise WazuhError(message)
             ids = ", ".join(str(i) for item in failed for i in item.get("id") or [])
@@ -324,7 +345,7 @@ def daemon_stats(items: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 def cluster_node(item: dict[str, Any]) -> dict[str, Any]:
     info, status = item.get("info") or {}, item.get("status") or {}
     node = {key: info.get(key) for key in ("name", "type", "version", "ip")}
-    if "n_active_agents" in info:  # not in 5.0
+    if info.get("n_active_agents") is not None:  # not in 5.0
         node["n_active_agents"] = info["n_active_agents"]
     node["sync_integrity_free"] = status.get("sync_integrity_free", True)
     return node
@@ -541,7 +562,10 @@ class Collector:
 
     def _piggyback(self) -> None:
         # 000 is the 4.x manager itself
-        agents = [a for a in self.client.paged("/agents") if a["id"] != "000"]
+        # The list may change between two pages, an agent can then appear twice
+        agents = list(
+            {a["id"]: a for a in self.client.paged("/agents") if a["id"] != "000"}.values()
+        )
         names = piggyback_names(agents)
         details = []
         if self.major < 5 and self.args.piggyback_sca:
@@ -555,8 +579,9 @@ class Collector:
             active = agent.get("status") == "active"
             if active and not self.args.piggyback_all_agents:
                 continue
+            data = self._agent(agent)  # may fail: not inside the piggyback block
             print(f"<<<<{names[agent['id']]}>>>>")
-            write_section("agent", self._agent(agent))
+            write_section("agent", data)
             for section, path in details if active and not stopped else ():
                 try:
                     items = self.client.items(path.format(agent["id"]))

@@ -1,5 +1,14 @@
 # CHANGELOG
 
+- **Unreleased** - More robust special agent
+  - A hanging API no longer uses up the time limit of Checkmk: after the first timeout, queries wait 5 seconds at most, after the second one no more are sent. The services that got data keep it
+  - Fixed: after an unexpected answer about an agent, the service Wazuh API could end up on the host of that agent
+  - Fixed: user and node names with a leading "-" broke the call of the special agent
+  - Readable messages instead of tracebacks for unusable addresses, unexpected answers and passwords with characters the API cannot read, e.g. "€"
+  - An agent that appears twice while the list is read is written only once
+  - Rules refuse an address with "https://", a path or spaces, an empty user name and empty process names
+  - Rule help: SCA and syscheck data need the option for active agents; without it, the data of an agent ends when it is active again
+
 - **1.0.1** - 27.12.2026 - Fewer false alarms
   - Wazuh Logs: warnings no longer alert by default, levels can still be set by rule
 

@@ -35,11 +35,9 @@ def _agent_arguments(
     params: Mapping[str, Any], host_config: HostConfig
 ) -> Iterator[SpecialAgentCommand]:
     # The password travels as a reference into the password store, so it does
-    # not show up in the process list
-    args = ["--hostname", _address(params, host_config), "--password-id", params["password"]]
-    for name in VALUES:
-        if name in params:
-            args += [f"--{name}", str(params[name])]
+    # not show up in the process list. "--name=value" also takes a leading dash.
+    args = [f"--hostname={_address(params, host_config)}", "--password-id", params["password"]]
+    args += [f"--{name}={params[name]}" for name in VALUES if name in params]
     args += [f"--{name.replace('_', '-')}" for name in FLAGS if params.get(name)]
     yield SpecialAgentCommand(command_arguments=args)
 

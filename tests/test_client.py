@@ -153,3 +153,76 @@ def test_cert_check_option_wins_over_the_environment(agent, monkeypatch, verify,
     client.session.mount("https://", Adapter())
     client.get("/")
     assert seen == [expected, expected]
+
+
+@pytest.mark.parametrize("address", ["a..b", "a" * 80, "https://wazuh", "wazuh/api"])
+def test_unusable_address_is_no_crash(agent, address):
+    client = agent.WazuhClient(address, 55000, "monitoring", "s3cret-Pw", True, 1)
+    client.session.trust_env = False
+    client.session.mount("https://wazuh/", requests.adapters.HTTPAdapter(max_retries=0))
+    with pytest.raises(agent.WazuhError, match="Login failed"):
+        client.get("/")
+
+
+def test_password_the_api_cannot_accept_is_no_crash(agent):
+    """The API decodes the login as Latin-1, there is no way to send a euro sign."""
+    client = agent.WazuhClient("wazuh", 55000, "monitoring", "Preis1€-Pw", True, 1)
+    with pytest.raises(agent.WazuhError, match="characters") as error:
+        client.get("/")
+    assert "€" not in str(error.value) and "20ac" not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"data": ["x"]},
+        {"data": "x"},
+        {"data": {"affected_items": "x"}},
+        {"data": {"affected_items": ["x"]}},
+        {"data": {"affected_items": [None]}},
+        {"data": {"affected_items": [], "failed_items": [{"error": "boom", "id": 5}]}},
+    ],
+)
+def test_wrong_structure_is_a_readable_error(agent, make_client, body):
+    with pytest.raises(agent.WazuhError):
+        make_client(lambda *_: (200, body)).items("/a")
+
+
+def test_login_answer_with_wrong_structure(agent, make_client):
+    client = make_client(None)
+    client.session.request = lambda *_a, **_k: response(200, {"data": ["x"]})
+    with pytest.raises(agent.WazuhError, match="Login failed: the API sent no token"):
+        client.get("/a")
+
+
+def test_hanging_api_does_not_use_up_the_time_limit_of_checkmk(agent, make_client):
+    """Ten timeouts of 30 seconds each: Checkmk stops the agent after 60 seconds."""
+    client = make_client(None)
+    client._logged_in = True
+    timeouts = []
+
+    def hang(*_args, timeout, **_kwargs):
+        timeouts.append(timeout)
+        raise requests.ReadTimeout
+
+    client.session.request = hang
+    for _ in range(10):
+        with pytest.raises(agent.NoAnswer):
+            client.get("/a")
+    assert timeouts == [30, agent.TIMEOUT_AFTER_TIMEOUT]
+    assert sum(timeouts) < 50
+
+
+def test_one_slow_query_does_not_stop_the_others(agent, make_client):
+    client = make_client(lambda *_: (200, {"data": {}}))
+    client.get("/a")
+    answer = client.session.request
+
+    def slow(*_args, **_kwargs):
+        raise requests.ReadTimeout
+
+    client.session.request = slow
+    with pytest.raises(agent.NoAnswer):
+        client.get("/slow")
+    client.session.request = answer
+    assert client.get("/b") == client.get("/c") == {"data": {}}

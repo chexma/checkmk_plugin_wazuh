@@ -340,3 +340,46 @@ def test_timeout_stops_the_queries_per_agent(agent, run_agent):
     assert not [p for p in run_agent.requests if p.startswith("/sca/") and p != "/sca/001"]
     assert ("web-2-example", "wazuh_agent") in sections
     assert "no more details" in sections["", "wazuh_api"]["errors"][0]["error"]
+
+
+@pytest.mark.parametrize("major", [4, 5])
+@pytest.mark.parametrize("change", [{"os": "x"}, {"os": -5}])
+def test_unexpected_agent_does_not_move_sections_to_its_host(run_agent, major, change):
+    """An error inside a piggyback block left it open: 'Wazuh API' went to the agent's host."""
+    answer = load_fixture(major, "agents")
+    answer["data"]["affected_items"][-1].update(change)
+    sections = run_agent(
+        major, "--piggyback-agents", "--piggyback-all-agents", overrides={"/agents": answer}
+    )
+    assert ("", "wazuh_api") in sections
+    assert sections["", "wazuh_api"]["errors"][0]["endpoint"] == "/agents"
+    assert ("web-1-example", "wazuh_agent") in sections
+
+
+@pytest.mark.parametrize("path", ["/sca/001", "/syscheck/001/last_scan"])
+@pytest.mark.parametrize("items", ["x", ["x"], [None]])
+def test_unexpected_details_are_reported(run_agent, path, items):
+    options = ("--piggyback-all-agents", "--piggyback-sca", "--piggyback-syscheck")
+    sections = run_agent(4, *options, overrides={path: {"data": {"affected_items": items}}})
+    assert len(sections["", "wazuh_api"]["errors"]) == 1
+    assert names(sections, "web-2-example") == {"agent", "sca", "syscheck"}
+
+
+def test_agent_listed_twice_while_paging_is_written_once(run_agent):
+    answer = load_fixture(5, "agents")
+    items = answer["data"]["affected_items"]
+    items.append(items[0])
+    answer["data"]["total_affected_items"] = len(items)
+    run_agent(5, "--piggyback-all-agents", overrides={"/agents": answer})
+    assert run_agent.stdout.count("<<<wazuh_agent:") == len(items) - 1
+
+
+@pytest.mark.parametrize("major, path", [(5, "/cluster/local/info"), (4, "/manager/info")])
+def test_unexpected_info_is_reported(run_agent, major, path):
+    sections = run_agent(major, overrides={path: {"data": {"affected_items": ["x"]}}})
+    assert sections["", "wazuh_api"]["errors"][0]["endpoint"] == path
+
+
+def test_unexpected_root_answer_stops_with_message(run_agent):
+    assert run_agent(4, overrides={"/": {"data": ["x"]}}) == {}
+    assert run_agent.code == 1 and "unexpected answer" in run_agent.stderr

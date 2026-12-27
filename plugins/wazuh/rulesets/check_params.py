@@ -20,6 +20,7 @@ from cmk.rulesets.v1.form_specs import (
     String,
     TimeMagnitude,
     TimeSpan,
+    validators,
 )
 from cmk.rulesets.v1.rule_specs import (
     CheckParameters,
@@ -132,7 +133,10 @@ def _wazuh_manager_form():
                         "Use the names shown in the service, e.g. <tt>wazuh-remoted</tt>. "
                         "Processes that Wazuh 5.0 no longer has are ignored there."
                     ),
-                    element_template=String(title=Title("Process name")),
+                    element_template=String(
+                        title=Title("Process name"),
+                        custom_validate=(validators.LengthInRange(min_value=1),),
+                    ),
                 ),
             ),
         },
