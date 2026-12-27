@@ -22,9 +22,9 @@ def _formspec():
         title=Title("Wazuh SIEM/XDR Monitoring"),
         help_text=Help(
             "Monitors Wazuh 4.14 and 5.0 via the server API (default port 55000). "
-            "The version is detected automatically. The API user needs read access to "
-            "the cluster and the agents; the built-in roles <tt>cluster_readonly</tt> and "
-            "<tt>agents_readonly</tt> or <tt>readonly</tt> are sufficient."
+            "The version is detected automatically. The API user needs read access: "
+            "assign the built-in role <tt>readonly</tt>, on Wazuh 4.14 also a role with the "
+            "policy <tt>task_status_task</tt>."
         ),
         elements={
             "address": DictElement(
