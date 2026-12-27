@@ -1,689 +1,585 @@
 #!/usr/bin/env python3
 # Copyright (C) 2024 CheckMK GmbH - License: GNU General Public License v2
-"""
-CheckMK Special Agent for Wazuh SIEM/XDR
-Collects monitoring data via Wazuh REST API (port 55000)
+"""Checkmk special agent for Wazuh 4.14 and 5.0 (server API, port 55000).
+
+The two major versions differ in their endpoints and field names. This agent
+hides that: it writes the same sections for both, so that the checks, their
+services and their rules survive an upgrade of Wazuh.
 """
 
 import argparse
 import json
-import logging
 import re
 import sys
-from datetime import datetime
-from typing import Any, List, Optional
+from collections.abc import Callable, Iterator
+from typing import Any
+from urllib.parse import quote
 
-try:
-    import requests
-    import urllib3
-    HAS_REQUESTS = True
-except ImportError:
-    import base64
-    import ssl
-    import urllib.error
-    import urllib.request
-    HAS_REQUESTS = False
-    urllib3 = None
+import requests
+import urllib3
+from cmk.password_store.v1_unstable import parser_add_secret_option, resolve_secret_option
+
+SUPPORTED_MAJOR_VERSIONS = (4, 5)
+PAGE_SIZE = 500
 
 
-logging.basicConfig(
-    level=logging.WARNING,
-    format='%(levelname)s: %(message)s',
-    stream=sys.stderr
-)
-logger = logging.getLogger(__name__)
+class WazuhError(Exception):
+    """A request failed; the message is meant for the user."""
 
 
-class WazuhAPIError(Exception):
-    """Wazuh API Error"""
-    pass
+class RateLimited(WazuhError):
+    """The API refuses requests: max_request_per_minute is reached."""
 
 
-class WazuhAPIClient:
-    """Client for Wazuh REST API with JWT Authentication"""
+class WazuhClient:
+    """Minimal client for the Wazuh server API (JWT authentication)."""
 
     def __init__(
-        self,
-        hostname: str,
-        port: int = 55000,
-        username: str = "wazuh",
-        password: str = "",
-        verify_ssl: bool = True,
-        timeout: int = 30,
-    ):
-        self.base_url = f"https://{hostname}:{port}"
-        self.username = username
-        self.password = password
-        self.verify_ssl = verify_ssl
-        self.timeout = timeout
-        self.token: Optional[str] = None
+        self, address: str, port: int, username: str, password: str, verify: bool, timeout: int
+    ) -> None:
+        host = f"[{address}]" if ":" in address and not address.startswith("[") else address
+        self.base_url = f"https://{host}:{port}"
+        self._auth = (username, password)
+        self._timeout = timeout
+        self._logged_in = False
+        self.session = requests.Session()
+        self.session.verify = verify
+        if not verify:
+            urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
-        if HAS_REQUESTS:
-            self.session = requests.Session()
-            self.session.verify = verify_ssl
-            self.session.headers.update({
-                "Content-Type": "application/json",
-            })
-            if not verify_ssl and urllib3:
-                urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-
-    def authenticate(self) -> None:
-        """Obtain JWT token via Basic Auth"""
-        url = f"{self.base_url}/security/user/authenticate"
-
-        if HAS_REQUESTS:
-            response = self.session.post(
-                url,
-                auth=(self.username, self.password),
-                timeout=self.timeout,
-                verify=self.verify_ssl,
+    def _send(self, method: str, path: str, **kwargs: Any) -> requests.Response:
+        try:
+            return self.session.request(
+                method, f"{self.base_url}{path}", timeout=self._timeout, **kwargs
             )
-            response.raise_for_status()
-            data = response.json()
-        else:
-            ctx = ssl.create_default_context()
-            if not self.verify_ssl:
-                ctx.check_hostname = False
-                ctx.verify_mode = ssl.CERT_NONE
+        except requests.exceptions.SSLError as exc:
+            raise WazuhError(f"TLS error for {self.base_url}: {exc}") from exc
+        except requests.exceptions.Timeout as exc:
+            raise WazuhError(f"Timeout after {self._timeout}s: {self.base_url}{path}") from exc
+        except requests.exceptions.RequestException as exc:
+            raise WazuhError(f"Cannot connect to {self.base_url}: {exc}") from exc
 
-            req = urllib.request.Request(url, method="POST")
-            credentials = base64.b64encode(
-                f"{self.username}:{self.password}".encode()
-            ).decode()
-            req.add_header("Authorization", f"Basic {credentials}")
-            req.add_header("Content-Type", "application/json")
+    @staticmethod
+    def _json(response: requests.Response) -> dict[str, Any]:
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        body = body if isinstance(body, dict) else {}
+        if response.status_code == 429:
+            raise RateLimited("HTTP 429: request limit of the Wazuh API reached")
+        if not response.ok:
+            detail = body.get("detail") or body.get("title") or response.reason or "no details"
+            raise WazuhError(f"HTTP {response.status_code}: {detail}")
+        if not body:
+            raise WazuhError("the answer is not a JSON object, is this the Wazuh API?")
+        return body
 
-            with urllib.request.urlopen(req, context=ctx, timeout=self.timeout) as resp:
-                data = json.loads(resp.read().decode())
-
-        self.token = data.get("data", {}).get("token")
-        if not self.token:
-            raise WazuhAPIError("No token received from API")
-
-        if HAS_REQUESTS:
-            self.session.headers.update({
-                "Authorization": f"Bearer {self.token}"
-            })
-
-    def _request(self, endpoint: str, params: Optional[dict] = None) -> dict:
-        """API request with Bearer token"""
-        if not self.token:
-            self.authenticate()
-
-        url = f"{self.base_url}{endpoint}"
-
-        if HAS_REQUESTS:
-            response = self.session.get(
-                url, params=params, timeout=self.timeout, verify=self.verify_ssl
+    def login(self) -> None:
+        self.session.headers.pop("Authorization", None)
+        try:
+            body = self._json(
+                self._send("POST", "/security/user/authenticate", auth=self._auth),
             )
-            if response.status_code == 401:
-                self.authenticate()
-                response = self.session.get(
-                    url, params=params, timeout=self.timeout, verify=self.verify_ssl
-                )
-            response.raise_for_status()
-            return response.json()
-        else:
-            ctx = ssl.create_default_context()
-            if not self.verify_ssl:
-                ctx.check_hostname = False
-                ctx.verify_mode = ssl.CERT_NONE
+        except WazuhError as exc:
+            raise type(exc)(f"Login failed: {exc}") from exc
+        token = (body.get("data") or {}).get("token")
+        if not token:
+            raise WazuhError("Login failed: the API sent no token")
+        self.session.headers["Authorization"] = f"Bearer {token}"
+        self._logged_in = True
 
-            if params:
-                from urllib.parse import urlencode
-                url = f"{url}?{urlencode(params)}"
+    def get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        if not self._logged_in:
+            self.login()
+        response = self._send("GET", path, params=params)
+        if response.status_code == 401:  # token expired
+            self.login()
+            response = self._send("GET", path, params=params)
+        return self._json(response)
 
-            req = urllib.request.Request(url)
-            req.add_header("Authorization", f"Bearer {self.token}")
-            req.add_header("Content-Type", "application/json")
+    def data(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        """The 'data' object. Raises if the API reports only failed items."""
+        data = self.get(path, params).get("data") or {}
+        failed = data.get("failed_items") or []
+        if failed and not data.get("affected_items"):
+            raise WazuhError(str((failed[0].get("error") or {}).get("message", "unknown error")))
+        return data
 
-            with urllib.request.urlopen(req, context=ctx, timeout=self.timeout) as resp:
-                return json.loads(resp.read().decode())
+    def items(self, path: str, params: dict[str, Any] | None = None) -> list[Any]:
+        return self.data(path, params).get("affected_items") or []
 
-    # ========== Core API Methods ==========
-    def get_api_info(self) -> dict:
-        return self._request("/")
+    def first(self, path: str) -> dict[str, Any]:
+        items = self.items(path)
+        if not items:
+            raise WazuhError("the API returned no data")
+        return items[0]
 
-    def get_manager_status(self) -> dict:
-        return self._request("/manager/status")
-
-    def get_manager_info(self) -> dict:
-        return self._request("/manager/info")
-
-    def get_cluster_status(self) -> dict:
-        return self._request("/cluster/status")
-
-    def get_cluster_local_info(self) -> dict:
-        return self._request("/cluster/local/info")
-
-    def get_cluster_health(self) -> dict:
-        return self._request("/cluster/healthcheck")
-
-    def get_agents_summary(self) -> dict:
-        return self._request("/agents/summary/status")
-
-    def get_agents(self, status: Optional[str] = None, limit: int = 500) -> dict:
-        params = {"limit": limit}
-        if status:
-            params["status"] = status
-        return self._request("/agents", params=params)
-
-    # ========== New API Methods ==========
-    def get_daemon_stats(self) -> dict:
-        """GET /manager/daemons/stats - Daemon statistics"""
-        return self._request("/manager/daemons/stats")
-
-    def get_logs_summary(self) -> dict:
-        """GET /manager/logs/summary - Logs summary"""
-        return self._request("/manager/logs/summary")
-
-    def get_rules_summary(self) -> dict:
-        """GET /rules - Rules (just get count)"""
-        return self._request("/rules", params={"limit": 1})
-
-    def get_decoders_summary(self) -> dict:
-        """GET /decoders - Decoders (just get count)"""
-        return self._request("/decoders", params={"limit": 1})
-
-    def get_agents_outdated(self) -> dict:
-        """GET /agents/outdated - Outdated agents"""
-        return self._request("/agents/outdated")
-
-    def get_overview_agents(self) -> dict:
-        """GET /overview/agents - Agents overview"""
-        return self._request("/overview/agents")
-
-    def get_tasks(self) -> dict:
-        """GET /tasks/status - Task status"""
-        return self._request("/tasks/status")
-
-    def get_agent_sca(self, agent_id: str) -> dict:
-        """GET /sca/{agent_id} - SCA results for agent"""
-        return self._request(f"/sca/{agent_id}")
-
-    def get_agent_syscheck_last_scan(self, agent_id: str) -> dict:
-        """GET /syscheck/{agent_id}/last_scan - Last syscheck scan"""
-        return self._request(f"/syscheck/{agent_id}/last_scan")
-
-    def get_agent_rootcheck_last_scan(self, agent_id: str) -> dict:
-        """GET /rootcheck/{agent_id}/last_scan - Last rootcheck scan"""
-        return self._request(f"/rootcheck/{agent_id}/last_scan")
+    def paged(self, path: str) -> list[Any]:
+        """All items of a list endpoint, however many there are."""
+        result: list[Any] = []
+        while True:
+            data = self.data(path, {"offset": len(result), "limit": PAGE_SIZE})
+            page = data.get("affected_items") or []
+            result.extend(page)
+            if not page or len(result) >= data.get("total_affected_items", 0):
+                return result
 
 
-# ========== Output Sections ==========
-
-def output_api_section(api_info: dict, manager_info: dict) -> None:
-    """Section: API availability and version"""
-    print("<<<wazuh_api:sep(0)>>>")
-
-    api_data = api_info.get("data", {})
-    manager_items = manager_info.get("data", {}).get("affected_items", [{}])
-    manager_data = manager_items[0] if manager_items else {}
-
-    data = {
-        "api_version": api_data.get("api_version", "unknown"),
-        "hostname": api_data.get("hostname", "unknown"),
-        "timestamp": api_data.get("timestamp", ""),
-        "revision": api_data.get("revision", 0),
-        "manager_version": manager_data.get("version", "unknown"),
-        "manager_type": manager_data.get("type", "server"),
-        "manager_path": manager_data.get("path", ""),
-        "manager_tz_name": manager_data.get("tz_name", ""),
-        "manager_tz_offset": manager_data.get("tz_offset", ""),
-    }
-    print(json.dumps(data))
+# ---------------------------------------------------------------------------
+# Normalisation: Wazuh 4.14 and 5.0 answers -> one format
+# ---------------------------------------------------------------------------
 
 
-def output_manager_section(status: dict) -> None:
-    """Section: Manager process status"""
-    print("<<<wazuh_manager:sep(0)>>>")
-
-    items = status.get("data", {}).get("affected_items", [{}])
-    services = items[0] if items else {}
-    print(json.dumps(services))
-
-
-def output_cluster_section(
-    cluster_status: dict,
-    cluster_health: Optional[dict],
-    local_info: Optional[dict]
-) -> None:
-    """Section: Cluster status"""
-    print("<<<wazuh_cluster:sep(0)>>>")
-
-    # GET /cluster/status returns data.enabled/data.running directly
-    status_data = cluster_status.get("data", {})
-
-    enabled = status_data.get("enabled") == "yes"
-    running = status_data.get("running") == "yes"
-
-    local_items = (local_info or {}).get("data", {}).get("affected_items", [])
-    local_data = local_items[0] if local_items else {}
-
-    data = {
-        "enabled": enabled,
-        "running": running,
-        "node_name": local_data.get("node", ""),
-        "node_type": local_data.get("type", ""),
-    }
-
-    if cluster_health and enabled and running:
-        health_items = cluster_health.get("data", {}).get("affected_items", [])
-        data["nodes"] = []
-        for node in health_items:
-            node_info = node.get("info", {})
-            node_status = node.get("status", {})
-            data["nodes"].append({
-                "name": node_info.get("name"),
-                "type": node_info.get("type"),
-                "version": node_info.get("version"),
-                "ip": node_info.get("ip"),
-                "n_active_agents": node_info.get("n_active_agents", 0),
-                "sync_integrity_free": node_status.get("sync_integrity_free", True),
-                "sync_extravalid_free": node_status.get("sync_extravalid_free", True),
-            })
-
-    print(json.dumps(data))
+def parse_major(api_version: str) -> int:
+    match = re.match(r"v?(\d+)\.", api_version)
+    major = int(match.group(1)) if match else 0
+    if major not in SUPPORTED_MAJOR_VERSIONS:
+        raise WazuhError(f"Wazuh {api_version or '(unknown version)'} is not supported")
+    return major
 
 
-def output_agents_summary_section(summary: dict, overview: Optional[dict] = None) -> None:
-    """Section: Agent statistics"""
-    print("<<<wazuh_agents:sep(0)>>>")
-
-    # API returns data.connection.* for agent status summary
-    connection = summary.get("data", {}).get("connection", {})
-
-    result = {
-        "active": connection.get("active", 0),
-        "disconnected": connection.get("disconnected", 0),
-        "never_connected": connection.get("never_connected", 0),
-        "pending": connection.get("pending", 0),
-        "total": connection.get("total", 0),
-    }
-
-    # Add overview data if available
-    if overview:
-        overview_data = overview.get("data", {})
-        agent_status = overview_data.get("agent_status", {})
-        config_status = agent_status.get("configuration", {})
-        result["synced"] = config_status.get("synced", 0)
-        result["not_synced"] = config_status.get("not_synced", 0)
-
-        # Agent versions
-        versions = overview_data.get("agent_version", [])
-        result["versions"] = versions
-
-        # OS distribution
-        os_dist = overview_data.get("agent_os", [])
-        result["os_distribution"] = os_dist
-
-    print(json.dumps(result))
+def daemon_name(name: str) -> str:
+    """5.0 calls its daemons wazuh-manager-remoted, 4.x wazuh-remoted."""
+    return re.sub(r"^wazuh-manager-", "wazuh-", name)
 
 
-def output_daemon_stats_section(daemon_stats: dict) -> None:
-    """Section: Daemon statistics"""
-    print("<<<wazuh_daemon_stats:sep(0)>>>")
+def processes(status: dict[str, Any]) -> dict[str, str]:
+    """Process states; 4.x sends strings, 5.0 an object per daemon."""
+    result = {}
+    for name, value in status.items():
+        if isinstance(value, dict):
+            result[daemon_name(name)] = "running" if value.get("running") else "stopped"
+        elif isinstance(value, str):
+            result[daemon_name(name)] = value
+    return result
 
-    items = daemon_stats.get("data", {}).get("affected_items", [])
-    daemons = {}
 
-    for item in items:
-        name = item.get("name", "unknown")
-        daemons[name] = {
-            "uptime": item.get("uptime", ""),
-            "timestamp": item.get("timestamp", ""),
-            "metrics": item.get("metrics", {}),
+def _not_ready(value: dict[str, Any], path: str = "") -> Iterator[str]:
+    for key, child in value.items():
+        if not isinstance(child, dict):
+            continue
+        name = f"{path}{key}"
+        status = child.get("status")
+        # Disabled content is not missing, unless loading it failed
+        disabled = child.get("enabled") is False and status != "failed"
+        if not disabled and any(child.get(f) is False for f in ("available", "ready", "readable")):
+            yield f"{name} ({status})" if status else name
+        yield from _not_ready(child, f"{name}/")
+
+
+def readiness(status: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {
+        daemon_name(name): {
+            "running": bool(value.get("running")),
+            "ready": value.get("ready"),
+            "reason": value.get("reason") or "",
+            "not_ready": list(_not_ready(value)),
         }
-
-    print(json.dumps(daemons))
-
-
-def output_logs_section(logs_summary: dict) -> None:
-    """Section: Logs summary"""
-    print("<<<wazuh_logs:sep(0)>>>")
-
-    items = logs_summary.get("data", {}).get("affected_items", [])
-
-    totals = {
-        "all": 0,
-        "error": 0,
-        "warning": 0,
-        "critical": 0,
-        "info": 0,
+        for name, value in status.items()
+        if isinstance(value, dict)
     }
-    components = {}
 
+
+def _present(values: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in values.items() if value is not None}
+
+
+def _remoted(metrics: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    transferred = metrics.get("bytes") or {}
+    http = metrics.get("http_server") or {}
+    responses = http.get("responses")
+    received = (metrics.get("queues") or {}).get("received") or {}
+    size, usage = received.get("size"), received.get("usage")
+    return {
+        "counters": _present(
+            {
+                "bytes_received": transferred.get("received"),
+                "bytes_sent": transferred.get("sent"),
+                "http_requests": (
+                    sum(r.get("total", 0) for r in responses.values()) if responses else None
+                ),
+                "http_auth_rejections": (http.get("auth_rejections") or {}).get("total"),
+            }
+        ),
+        "gauges": _present({"tcp_sessions": metrics.get("tcp_sessions")}),
+        # usage and size are messages (4.x) or bytes (5.0), never a percentage
+        "queues": {"received": 100.0 * usage / size} if size and usage is not None else {},
+    }
+
+
+def _analysisd_v4(metrics: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    events = metrics.get("events") or {}
+    dropped = events.get("dropped_breakdown") or events.get("dropped")
+    return {
+        "counters": _present(
+            {
+                "events_received": events.get("received"),
+                "events_processed": events.get("processed"),
+                "events_dropped": _sum_numbers(dropped) if dropped is not None else None,
+                "alerts_written": (events.get("written_breakdown") or {}).get("alerts"),
+            }
+        ),
+        "gauges": {},
+        "queues": {
+            name: 100.0 * queue["usage"]
+            for name, queue in (metrics.get("queues") or {}).items()
+            if queue.get("usage") is not None
+        },
+    }
+
+
+def _sum_numbers(value: Any) -> float:
+    if isinstance(value, dict):
+        return sum(_sum_numbers(child) for child in value.values())
+    return value if isinstance(value, (int, float)) else 0
+
+
+def _analysisd_v5(item: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    values = {m["name"]: m.get("value") for m in item.get("global") or []}
+    dropped = [values.get("router.events.dropped"), values.get("indexer.events.dropped")]
+    return {
+        "counters": _present(
+            {
+                "events_received": values.get("server.events.received"),
+                "events_processed": values.get("router.events.processed"),
+                "events_dropped": (
+                    sum(v or 0 for v in dropped) if any(v is not None for v in dropped) else None
+                ),
+            }
+        ),
+        "gauges": {},
+        "queues": _present(
+            {
+                "router": values.get("router.queue.usage.percent"),
+                "router bytes": values.get("router.queue.bytes.usage.percent"),
+                "indexer": values.get("indexer.queue.usage.percent"),
+            }
+        ),
+    }
+
+
+def daemon_stats(items: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    result = {}
     for item in items:
-        for component, stats in item.items():
-            components[component] = stats
-            totals["all"] += stats.get("all", 0)
-            totals["error"] += stats.get("error", 0)
-            totals["warning"] += stats.get("warning", 0)
-            totals["critical"] += stats.get("critical", 0)
-            totals["info"] += stats.get("info", 0)
+        name = daemon_name(item["name"])
+        metrics = item.get("metrics") or {}
+        if name == "wazuh-remoted":
+            stats = _remoted(metrics)
+        elif name == "wazuh-analysisd":
+            stats = _analysisd_v5(item) if "global" in item else _analysisd_v4(metrics)
+        elif name == "wazuh-db":
+            stats = {
+                "counters": _present(
+                    {
+                        "queries": (metrics.get("queries") or {}).get("received"),
+                        "execution_ms": (metrics.get("time") or {}).get("execution"),
+                    }
+                ),
+                "gauges": {},
+                "queues": {},
+            }
+        else:
+            stats = {"counters": {}, "gauges": {}, "queues": {}}
+        result[name] = {"uptime": item.get("uptime") or "", **stats}
+    return result
 
-    print(json.dumps({
-        "totals": totals,
+
+def cluster_node(item: dict[str, Any]) -> dict[str, Any]:
+    info, status = item.get("info") or {}, item.get("status") or {}
+    node = {key: info.get(key) for key in ("name", "type", "version", "ip")}
+    if "n_active_agents" in info:  # not in 5.0
+        node["n_active_agents"] = info["n_active_agents"]
+    for key in ("sync_integrity_free", "sync_extravalid_free"):
+        node[key] = status.get(key, True)
+    return node
+
+
+def logs_summary(items: list[dict[str, dict[str, int]]]) -> dict[str, Any]:
+    components = {name: stats for item in items for name, stats in item.items()}
+    levels = ("all", "critical", "error", "warning", "info")
+    return {
+        "totals": {lv: sum(stats.get(lv, 0) for stats in components.values()) for lv in levels},
         "components": components,
-    }))
-
-
-def output_ruleset_section(rules: dict, decoders: dict) -> None:
-    """Section: Ruleset status"""
-    print("<<<wazuh_ruleset:sep(0)>>>")
-
-    rules_total = rules.get("data", {}).get("total_affected_items", 0)
-    decoders_total = decoders.get("data", {}).get("total_affected_items", 0)
-
-    print(json.dumps({
-        "rules_total": rules_total,
-        "decoders_total": decoders_total,
-    }))
-
-
-def output_outdated_section(outdated: dict) -> None:
-    """Section: Outdated agents"""
-    print("<<<wazuh_agents_outdated:sep(0)>>>")
-
-    items = outdated.get("data", {}).get("affected_items", [])
-    total = outdated.get("data", {}).get("total_affected_items", 0)
-
-    agents = []
-    for agent in items[:20]:  # Limit to 20 for output size
-        agents.append({
-            "id": agent.get("id", ""),
-            "name": agent.get("name", ""),
-            "version": agent.get("version", ""),
-        })
-
-    print(json.dumps({
-        "total": total,
-        "agents": agents,
-    }))
-
-
-def output_tasks_section(tasks: dict) -> None:
-    """Section: Tasks status"""
-    print("<<<wazuh_tasks:sep(0)>>>")
-
-    items = tasks.get("data", {}).get("affected_items", [])
-    total = tasks.get("data", {}).get("total_affected_items", 0)
-
-    # Count by status
-    by_status = {}
-    for task in items:
-        status = task.get("status", "unknown")
-        by_status[status] = by_status.get(status, 0) + 1
-
-    print(json.dumps({
-        "total": total,
-        "by_status": by_status,
-        "tasks": items[:10],  # Limit details to first 10
-    }))
+    }
 
 
 def sanitize_hostname(name: str) -> str:
-    """Convert name to valid hostname for piggyback"""
-    name = name.lower()
-    name = re.sub(r'[^a-z0-9-]', '-', name)
-    name = re.sub(r'-+', '-', name)
-    return name.strip('-')[:63]
+    """Convert an agent name to a valid piggyback host name."""
+    name = re.sub(r"[^a-z0-9-]", "-", name.lower())
+    return re.sub(r"-+", "-", name).strip("-")[:63]
 
 
-def output_agents_piggyback(
-    client: WazuhAPIClient,
-    agents: dict,
-    include_active: bool = False,
-    include_sca: bool = False,
-    include_syscheck: bool = False
-) -> None:
-    """Piggyback data for individual agents"""
-    items = agents.get("data", {}).get("affected_items", [])
-
-    for agent in items:
-        agent_id = agent.get("id", "000")
-        if agent_id == "000":
-            continue  # Skip manager agent
-
-        status = agent.get("status", "unknown")
-
-        # Optionally skip active agents
-        if not include_active and status == "active":
-            continue
-
-        agent_name = sanitize_hostname(agent.get("name", f"wazuh-agent-{agent_id}"))
-
-        print(f"<<<<{agent_name}>>>>")
-
-        # Basic agent info
-        print("<<<wazuh_agent:sep(0)>>>")
-        print(json.dumps({
-            "id": agent_id,
-            "name": agent.get("name", ""),
-            "ip": agent.get("ip", ""),
-            "status": status,
-            "version": agent.get("version", ""),
-            "manager": agent.get("manager", ""),
-            "node_name": agent.get("node_name", ""),
-            "group": agent.get("group", []),
-            "os_name": agent.get("os", {}).get("name", ""),
-            "os_platform": agent.get("os", {}).get("platform", ""),
-            "os_version": agent.get("os", {}).get("version", ""),
-            "last_keepalive": agent.get("lastKeepAlive", ""),
-            "date_add": agent.get("dateAdd", ""),
-            "config_sum": agent.get("configSum", ""),
-            "merged_sum": agent.get("mergedSum", ""),
-        }))
-
-        # SCA data if requested and agent is active
-        if include_sca and status == "active":
-            try:
-                sca = client.get_agent_sca(agent_id)
-                sca_items = sca.get("data", {}).get("affected_items", [])
-                if sca_items:
-                    print("<<<wazuh_sca:sep(0)>>>")
-                    print(json.dumps({"policies": sca_items}))
-            except Exception as e:
-                logger.debug(f"Could not fetch SCA for agent {agent_id}: {e}")
-
-        # Syscheck data if requested and agent is active
-        if include_syscheck and status == "active":
-            try:
-                syscheck = client.get_agent_syscheck_last_scan(agent_id)
-                syscheck_items = syscheck.get("data", {}).get("affected_items", [{}])
-                if syscheck_items:
-                    print("<<<wazuh_syscheck:sep(0)>>>")
-                    print(json.dumps(syscheck_items[0] if syscheck_items else {}))
-            except Exception as e:
-                logger.debug(f"Could not fetch syscheck for agent {agent_id}: {e}")
-
-            try:
-                rootcheck = client.get_agent_rootcheck_last_scan(agent_id)
-                rootcheck_items = rootcheck.get("data", {}).get("affected_items", [{}])
-                if rootcheck_items:
-                    print("<<<wazuh_rootcheck:sep(0)>>>")
-                    print(json.dumps(rootcheck_items[0] if rootcheck_items else {}))
-            except Exception as e:
-                logger.debug(f"Could not fetch rootcheck for agent {agent_id}: {e}")
-
-        print("<<<<>>>>")
+def piggyback_names(agents: list[dict[str, Any]]) -> dict[str, str]:
+    """Agent ID -> host name. Different agents never share a host name."""
+    result: dict[str, str] = {}
+    used: set[str] = set()
+    for agent in sorted(agents, key=lambda a: a["id"]):
+        name = sanitize_hostname(agent.get("name") or "") or f"wazuh-agent-{agent['id']}"
+        if name in used:
+            name = f"{name[:62 - len(agent['id'])]}-{agent['id']}"
+        used.add(name)
+        result[agent["id"]] = name
+    return result
 
 
-def parse_arguments() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="CheckMK Special Agent for Wazuh SIEM/XDR"
-    )
-
-    parser.add_argument(
-        "--hostname", required=True,
-        help="Wazuh API hostname or IP address"
-    )
-    parser.add_argument(
-        "--port", type=int, default=55000,
-        help="API port (default: 55000)"
-    )
-    parser.add_argument(
-        "--username", default="wazuh",
-        help="API username (default: wazuh)"
-    )
-    parser.add_argument(
-        "--password", required=True,
-        help="API password"
-    )
-    parser.add_argument(
-        "--no-cert-check", action="store_true",
-        help="Disable SSL certificate verification"
-    )
-    parser.add_argument(
-        "--timeout", type=int, default=30,
-        help="Timeout in seconds (default: 30)"
-    )
-    parser.add_argument(
-        "--debug", action="store_true",
-        help="Enable debug output to stderr"
-    )
-    parser.add_argument(
-        "--piggyback-agents", action="store_true",
-        help="Output piggyback data for non-active agents"
-    )
-    parser.add_argument(
-        "--piggyback-all-agents", action="store_true",
-        help="Output piggyback data for all agents including active ones"
-    )
-    parser.add_argument(
-        "--piggyback-sca", action="store_true",
-        help="Include SCA data in piggyback (requires active agents)"
-    )
-    parser.add_argument(
-        "--piggyback-syscheck", action="store_true",
-        help="Include syscheck/rootcheck data in piggyback"
-    )
-
-    return parser.parse_args()
+# ---------------------------------------------------------------------------
+# Collection and output
+# ---------------------------------------------------------------------------
 
 
-def main() -> None:
-    args = parse_arguments()
+def write_section(name: str, data: Any) -> None:
+    print(f"<<<wazuh_{name}:sep(0)>>>")
+    print(json.dumps(data))
 
-    if args.debug:
-        logger.setLevel(logging.DEBUG)
 
-    try:
-        client = WazuhAPIClient(
-            hostname=args.hostname,
-            port=args.port,
-            username=args.username,
-            password=args.password,
-            verify_ssl=not args.no_cert_check,
-            timeout=args.timeout,
+class Collector:
+    """Fetches and writes all sections. A failed endpoint does not stop the others."""
+
+    def __init__(self, client: WazuhClient, args: argparse.Namespace) -> None:
+        self.client = client
+        self.args = args
+        self.errors: list[dict[str, str]] = []
+
+    def _try(self, endpoint: str, func: Callable[[], Any]) -> Any:
+        """Result of func, or None after noting the error for the Wazuh API service."""
+        try:
+            return func()
+        except WazuhError as exc:
+            self.errors.append({"endpoint": endpoint, "error": str(exc)})
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
+            if self.args.debug:
+                raise
+            self.errors.append(
+                {"endpoint": endpoint, "error": f"unexpected answer ({type(exc).__name__}: {exc})"}
+            )
+        return None
+
+    def _section(self, name: str, endpoint: str, func: Callable[[], Any]) -> None:
+        if (data := self._try(endpoint, func)) is not None:
+            write_section(name, data)
+
+    def run(self) -> None:
+        api = self.client.data("/")
+        self.major = parse_major(str(api.get("api_version", "")))
+
+        cluster = self._try("/cluster/status", lambda: self.client.data("/cluster/status")) or {}
+        # 5.0 has no 'enabled': every manager is a cluster node
+        enabled = cluster.get("enabled", "yes" if self.major >= 5 else "no") == "yes"
+        running = cluster.get("running") == "yes"
+        local = {}
+        if (enabled and running) or self.major >= 5:
+            path = "/cluster/local/info"
+            local = self._try(path, lambda: self.client.first(path)) or {}
+
+        node = self.args.node or local.get("node", "")
+        if self.args.node or self.major >= 5:
+            base = f"/cluster/{quote(node, safe='')}" if node else ""
+        else:
+            base = "/manager"
+
+        manager = {}
+        if base:
+            manager = self._try(f"{base}/info", lambda: self.client.first(f"{base}/info")) or {}
+            self._node_sections(base)
+        if not self.args.node:
+            if cluster:
+                self._section(
+                    "cluster",
+                    "/cluster/healthcheck",
+                    lambda: self._cluster(enabled, running, local),
+                )
+            self._global_sections()
+            if self.args.piggyback_agents or self.args.piggyback_all_agents:
+                self._try("/agents", self._piggyback)
+
+        write_section(
+            "api",
+            {
+                **{k: api.get(k, "") for k in ("api_version", "revision", "hostname", "timestamp")},
+                "node": node,
+                **{
+                    f"manager_{key}": manager.get(key, "")
+                    for key in ("version", "type", "path", "tz_name", "tz_offset")
+                },
+                "errors": self.errors,
+            },
         )
 
-        # === Core sections ===
-
-        # API Info
-        logger.debug("Fetching API info...")
-        api_info = client.get_api_info()
-        manager_info = client.get_manager_info()
-        output_api_section(api_info, manager_info)
-
-        # Manager Status
-        logger.debug("Fetching manager status...")
-        manager_status = client.get_manager_status()
-        output_manager_section(manager_status)
-
-        # Cluster Status
-        logger.debug("Fetching cluster status...")
-        cluster_status = client.get_cluster_status()
-        cluster_health = None
-        local_info = None
-
-        status_data = cluster_status.get("data", {})
-
-        if status_data.get("enabled") == "yes" and status_data.get("running") == "yes":
-            logger.debug("Fetching cluster health...")
-            try:
-                cluster_health = client.get_cluster_health()
-                local_info = client.get_cluster_local_info()
-            except Exception as e:
-                logger.warning(f"Could not fetch cluster details: {e}")
-
-        output_cluster_section(cluster_status, cluster_health, local_info)
-
-        # Agents Summary with Overview
-        logger.debug("Fetching agents summary...")
-        agents_summary = client.get_agents_summary()
-        try:
-            overview = client.get_overview_agents()
-        except Exception as e:
-            logger.debug(f"Could not fetch overview: {e}")
-            overview = None
-        output_agents_summary_section(agents_summary, overview)
-
-        # === Extended sections ===
-
-        # Daemon Stats
-        logger.debug("Fetching daemon stats...")
-        try:
-            daemon_stats = client.get_daemon_stats()
-            output_daemon_stats_section(daemon_stats)
-        except Exception as e:
-            logger.warning(f"Could not fetch daemon stats: {e}")
-
-        # Logs Summary
-        logger.debug("Fetching logs summary...")
-        try:
-            logs_summary = client.get_logs_summary()
-            output_logs_section(logs_summary)
-        except Exception as e:
-            logger.warning(f"Could not fetch logs summary: {e}")
-
-        # Ruleset
-        logger.debug("Fetching ruleset info...")
-        try:
-            rules = client.get_rules_summary()
-            decoders = client.get_decoders_summary()
-            output_ruleset_section(rules, decoders)
-        except Exception as e:
-            logger.warning(f"Could not fetch ruleset info: {e}")
-
-        # Outdated Agents
-        logger.debug("Fetching outdated agents...")
-        try:
-            outdated = client.get_agents_outdated()
-            output_outdated_section(outdated)
-        except Exception as e:
-            logger.warning(f"Could not fetch outdated agents: {e}")
-
-        # Tasks
-        logger.debug("Fetching tasks...")
-        try:
-            tasks = client.get_tasks()
-            output_tasks_section(tasks)
-        except Exception as e:
-            logger.warning(f"Could not fetch tasks: {e}")
-
-        # === Piggyback ===
-        if args.piggyback_agents or args.piggyback_all_agents:
-            logger.debug("Fetching agents list for piggyback...")
-            agents = client.get_agents()
-            output_agents_piggyback(
-                client,
-                agents,
-                include_active=args.piggyback_all_agents,
-                include_sca=args.piggyback_sca,
-                include_syscheck=args.piggyback_syscheck,
+    def _node_sections(self, base: str) -> None:
+        path = f"{base}/status"
+        if (status := self._try(path, lambda: self.client.first(path))) is not None:
+            self._section(
+                "manager", path, lambda: {"major": self.major, "processes": processes(status)}
             )
+            if self.major >= 5:
+                self._section("readiness", path, lambda: readiness(status))
+        self._section(
+            "daemon_stats",
+            f"{base}/daemons/stats",
+            lambda: daemon_stats(self.client.items(f"{base}/daemons/stats")),
+        )
+        self._section(
+            "logs",
+            f"{base}/logs/summary",
+            lambda: logs_summary(self.client.items(f"{base}/logs/summary")),
+        )
+        if self.major >= 5:
+            path_tls = f"{base}/daemons/remoted/tls"
+            self._section("tls", path_tls, lambda: self.client.first(path_tls))
 
-    except WazuhAPIError as e:
-        sys.stderr.write(f"Wazuh API Error: {e}\n")
-        sys.exit(1)
-    except Exception as e:
-        logger.error(f"Unexpected error: {e}")
+    def _cluster(self, enabled: bool, running: bool, local: dict[str, Any]) -> dict[str, Any]:
+        data = {
+            "enabled": enabled,
+            "running": running,
+            "node_name": local.get("node", ""),
+            "node_type": local.get("type", ""),
+        }
+        if enabled and running:
+            nodes = self._try(
+                "/cluster/healthcheck",
+                lambda: [cluster_node(i) for i in self.client.items("/cluster/healthcheck")],
+            )
+            if nodes is not None:
+                data["nodes"] = nodes
+        return data
+
+    def _global_sections(self) -> None:
+        client = self.client
+        self._section(
+            "agents",
+            "/agents/summary/status",
+            lambda: client.data("/agents/summary/status")["connection"],
+        )
+        self._section("agents_outdated", "/agents/outdated", self._outdated)
+        if self.major < 5:
+            self._section(
+                "ruleset",
+                "/rules, /decoders",
+                lambda: {
+                    f"{kind}_total": client.data(f"/{kind}", {"limit": 1})["total_affected_items"]
+                    for kind in ("rules", "decoders")
+                },
+            )
+            self._section("tasks", "/tasks/status", self._tasks)
+
+    def _outdated(self) -> dict[str, Any]:
+        data = self.client.data("/agents/outdated", {"limit": 20})
+        return {
+            "total": data["total_affected_items"],
+            "agents": [
+                {key: agent.get(key, "") for key in ("id", "name", "version")}
+                for agent in data["affected_items"]
+            ],
+        }
+
+    def _tasks(self) -> dict[str, Any]:
+        by_status: dict[str, int] = {}
+        tasks = self.client.paged("/tasks/status")
+        for task in tasks:
+            status = task.get("status", "unknown")
+            by_status[status] = by_status.get(status, 0) + 1
+        return {"total": len(tasks), "by_status": by_status}
+
+    def _piggyback(self) -> None:
+        # 000 is the 4.x manager itself
+        agents = [a for a in self.client.paged("/agents") if a["id"] != "000"]
+        names = piggyback_names(agents)
+        details = []
+        if self.major < 5 and self.args.piggyback_sca:
+            details.append(("sca", "/sca/{}"))
+        if self.major < 5 and self.args.piggyback_syscheck:
+            details.append(("syscheck", "/syscheck/{}/last_scan"))
+        failed: dict[str, list[str]] = {}
+        rate_limited = False
+
+        for agent in agents:
+            active = agent.get("status") == "active"
+            if active and not self.args.piggyback_all_agents:
+                continue
+            print(f"<<<<{names[agent['id']]}>>>>")
+            write_section("agent", self._agent(agent))
+            for section, path in details if active and not rate_limited else ():
+                try:
+                    items = self.client.items(path.format(agent["id"]))
+                except WazuhError as exc:
+                    failed.setdefault(path.format("{agent_id}"), []).append(str(exc))
+                    if isinstance(exc, RateLimited):
+                        rate_limited = True
+                        break
+                    continue
+                if items:
+                    write_section(section, {"policies": items} if section == "sca" else items[0])
+            print("<<<<>>>>")
+
+        for endpoint, messages in failed.items():
+            if rate_limited and "429" in messages[-1]:
+                text = f"{messages[-1]}, no more details for the remaining agents"
+            else:
+                text = f"{len(messages)} agent(s), first error: {messages[0]}"
+            self.errors.append({"endpoint": endpoint, "error": text})
+
+    @staticmethod
+    def _agent(agent: dict[str, Any]) -> dict[str, Any]:
+        os_info = agent.get("os") or {}
+        return {
+            **{
+                key: agent.get(key) or ""
+                for key in ("id", "name", "ip", "status", "version", "manager", "node_name")
+            },
+            "group": agent.get("group") or [],
+            **{f"os_{key}": os_info.get(key) or "" for key in ("name", "platform", "version")},
+            "last_keepalive": agent.get("lastKeepAlive") or "",
+            "date_add": agent.get("dateAdd") or "",
+        }
+
+
+def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--hostname", required=True, help="address of the Wazuh API")
+    parser.add_argument("--port", type=int, default=55000, help="API port (default: 55000)")
+    parser.add_argument("--username", default="wazuh", help="API user (default: wazuh)")
+    parser_add_secret_option(
+        parser, long="--password", help="password of the API user", required=True
+    )
+    parser.add_argument("--node", default="", help="report on this cluster node only")
+    parser.add_argument("--no-cert-check", action="store_true", help="do not verify TLS")
+    parser.add_argument("--timeout", type=int, default=30, help="seconds per request (default: 30)")
+    parser.add_argument(
+        "--piggyback-agents", action="store_true", help="piggyback data for non-active agents"
+    )
+    parser.add_argument(
+        "--piggyback-all-agents", action="store_true", help="piggyback data for all agents"
+    )
+    parser.add_argument(
+        "--piggyback-sca", action="store_true", help="SCA results of active agents (Wazuh 4.x)"
+    )
+    parser.add_argument(
+        "--piggyback-syscheck", action="store_true", help="last FIM scan of active agents (4.x)"
+    )
+    parser.add_argument("--debug", action="store_true", help="show tracebacks")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_arguments(argv)
+    client = WazuhClient(
+        args.hostname,
+        args.port,
+        args.username,
+        resolve_secret_option(args, "password").reveal(),
+        not args.no_cert_check,
+        args.timeout,
+    )
+    try:
+        Collector(client, args).run()
+    except WazuhError as exc:
         if args.debug:
-            import traceback
-            traceback.print_exc()
-        sys.exit(2)
+            raise
+        sys.stderr.write(f"{exc}\n")
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

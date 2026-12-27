@@ -1,0 +1,541 @@
+{
+ "data": {
+  "affected_items": [
+   {
+    "metrics": {
+     "bytes": {
+      "received": 0,
+      "sent": 0
+     },
+     "control_messages_queue_breakdown": {
+      "inserted": 0,
+      "processed": 0,
+      "replaced": 0
+     },
+     "control_messages_queue_usage": 0,
+     "http_server": {
+      "auth_rejections": {
+       "address_not_allowed": 0,
+       "agent_busy": 0,
+       "bad_encoding": 0,
+       "bad_token": 0,
+       "body_too_large": 0,
+       "clock_skew": 0,
+       "enrollment_key_unavailable": 0,
+       "identity_mismatch": 0,
+       "invalid_signature": 0,
+       "malformed": 0,
+       "payload_mismatch": 0,
+       "token_expired": 0,
+       "token_revoked": 0,
+       "token_unknown": 0,
+       "total": 0,
+       "unknown_agent": 0,
+       "unusable_key": 0
+      },
+      "backpressure": {
+       "available_bytes": 268435456,
+       "connections_max": 256,
+       "connections_open": 0,
+       "inflight_bytes": 0,
+       "inflight_requests": 0,
+       "rejected_total": 0
+      },
+      "cacerts": {
+       "ca_mismatch": 0,
+       "not_found": 0,
+       "rate_limit": {
+        "available": 100,
+        "burst": 100,
+        "limit": 50
+       },
+       "rate_limited": 0,
+       "served": 0
+      },
+      "control": {
+       "notify": 0,
+       "registry_agents": 0,
+       "rejected": 0,
+       "shutdown": 0,
+       "startup": 0,
+       "task_fetch": 0,
+       "task_fetch_error": 0,
+       "wdb_error": 0,
+       "wdb_latency": {
+        "count": 0,
+        "max": 0,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "sum": 0
+       }
+      },
+      "downloads": {
+       "bytes_total": 0,
+       "not_found": 0,
+       "open_error": 0,
+       "rejected": 0,
+       "started": 0
+      },
+      "downstream": {
+       "deferred": {
+        "capacity": 128,
+        "inflight": 0,
+        "rejected_total": 0
+       },
+       "downstream_5xx": 0,
+       "errors": {
+        "connect": 0,
+        "connect_timeout": 0,
+        "protocol": 0,
+        "response_timeout": 0,
+        "response_too_large": 0,
+        "transport": 0,
+        "write_timeout": 0
+       },
+       "route_mismatch": 0
+      },
+      "enrollment": {
+       "accepted": 0,
+       "authd_error": 0,
+       "authd_queue": {
+        "capacity": 256,
+        "depth": 0,
+        "rejected_total": 0
+       },
+       "authd_unavailable": 0,
+       "disabled": 0,
+       "rate_limit": {
+        "available": 200,
+        "burst": 200,
+        "limit": 100
+       },
+       "rate_limited": 0,
+       "rejected_auth": 0,
+       "rejected_validation": 0
+      },
+      "keystore": {
+       "agents": 4,
+       "entries_skipped": 0,
+       "reload_failures_total": 0,
+       "reloads_total": 3
+      },
+      "latency": {
+       "enroll": {
+        "count": 0,
+        "max": 0,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "sum": 0
+       },
+       "stateful": {
+        "count": 0,
+        "max": 0,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "sum": 0
+       },
+       "stateless": {
+        "count": 0,
+        "max": 0,
+        "min": 0,
+        "p50": 0,
+        "p90": 0,
+        "p99": 0,
+        "sum": 0
+       }
+      },
+      "responses": {
+       "cacerts": {
+        "2xx": 0,
+        "400": 0,
+        "403": 0,
+        "409": 0,
+        "413": 0,
+        "429": 0,
+        "500": 0,
+        "503": 0,
+        "other": 0,
+        "total": 0
+       },
+       "config": {
+        "2xx": 0,
+        "400": 0,
+        "403": 0,
+        "409": 0,
+        "413": 0,
+        "429": 0,
+        "500": 0,
+        "503": 0,
+        "other": 0,
+        "total": 0
+       },
+       "enroll": {
+        "2xx": 0,
+        "400": 0,
+        "403": 0,
+        "409": 0,
+        "413": 0,
+        "429": 0,
+        "500": 0,
+        "503": 0,
+        "other": 0,
+        "total": 0
+       },
+       "stateful": {
+        "2xx": 0,
+        "400": 0,
+        "403": 0,
+        "409": 0,
+        "413": 0,
+        "429": 0,
+        "500": 0,
+        "503": 0,
+        "other": 0,
+        "total": 0
+       },
+       "stateless": {
+        "2xx": 0,
+        "400": 0,
+        "403": 0,
+        "409": 0,
+        "413": 0,
+        "429": 0,
+        "500": 0,
+        "503": 0,
+        "other": 0,
+        "total": 0
+       },
+       "stats": {
+        "2xx": 0,
+        "400": 0,
+        "403": 0,
+        "409": 0,
+        "413": 0,
+        "429": 0,
+        "500": 0,
+        "503": 0,
+        "other": 0,
+        "total": 0
+       }
+      },
+      "timestamp": "2026-12-27T09:14:02Z",
+      "tls": {
+       "ca_matches_leaf": 1,
+       "cert_expiry_days": 364
+      },
+      "vd_scan": {
+       "accepted": 0,
+       "indexer_unavailable": 0,
+       "invalid_agent": 0,
+       "queue_full": 0,
+       "requests_total": 0,
+       "vd_error": 0,
+       "version_mismatch": 0
+      }
+     },
+     "keys_reload_count": 2,
+     "messages": {
+      "received_breakdown": {
+       "control": 0,
+       "control_breakdown": {
+        "keepalive": 0,
+        "request": 0,
+        "shutdown": 0,
+        "startup": 0
+       },
+       "dequeued_after": 0,
+       "discarded": 0,
+       "events": 0,
+       "events_failed": 0,
+       "ping": 0,
+       "unknown": 0,
+       "upgrade_ack": 0
+      },
+      "sent_breakdown": {
+       "ack": 0,
+       "discarded": 0,
+       "shared": 0
+      }
+     },
+     "queues": {
+      "received": {
+       "size": 67108864,
+       "usage": 0
+      }
+     },
+     "tcp_sessions": 0,
+     "tcp_sessions_unassociated": 0
+    },
+    "name": "wazuh-manager-remoted",
+    "timestamp": "2026-12-27T09:14:02+00:00",
+    "uptime": "2026-12-27T09:11:34+00:00"
+   },
+   {
+    "global": [
+     {
+      "enabled": true,
+      "name": "server.events.received",
+      "type": "counter",
+      "value": 0
+     },
+     {
+      "enabled": true,
+      "name": "server.bytes.received",
+      "type": "counter",
+      "value": 0
+     },
+     {
+      "enabled": true,
+      "name": "agent.cache.evictions",
+      "type": "counter",
+      "value": 0
+     },
+     {
+      "enabled": true,
+      "name": "agent.cache.insertions",
+      "type": "counter",
+      "value": 0
+     },
+     {
+      "enabled": true,
+      "name": "agent.cache.hits",
+      "type": "counter",
+      "value": 0
+     },
+     {
+      "enabled": true,
+      "name": "router.events.id_failed",
+      "type": "counter",
+      "value": 0
+     },
+     {
+      "enabled": true,
+      "name": "agent.cache.entries",
+      "type": "pull",
+      "value": 0
+     },
+     {
+      "enabled": true,
+      "name": "router.events.malformed",
+      "type": "counter",
+      "value": 0
+     },
+     {
+      "enabled": true,
+      "name": "router.events.processed",
+      "type": "counter",
+      "value": 0
+     },
+     {
+      "enabled": true,
+      "name": "indexer.events.requeued",
+      "type": "pull",
+      "value": 0
+     },
+     {
+      "enabled": true,
+      "name": "indexer.queue.size",
+      "type": "pull",
+      "value": 0
+     },
+     {
+      "enabled": true,
+      "name": "indexer.events.dropped",
+      "type": "pull",
+      "value": 0
+     },
+     {
+      "enabled": true,
+      "name": "indexer.events.deduplicated",
+      "type": "pull",
+      "value": 0
+     },
+     {
+      "enabled": true,
+      "name": "router.queue.usage.percent",
+      "type": "pull",
+      "value": 0
+     },
+     {
+      "enabled": true,
+      "name": "router.queue.bytes.usage.percent",
+      "type": "pull",
+      "value": 0
+     },
+     {
+      "enabled": true,
+      "name": "indexer.queue.usage.percent",
+      "type": "pull",
+      "value": 0
+     },
+     {
+      "enabled": true,
+      "name": "agent.cache.updates",
+      "type": "counter",
+      "value": 0
+     },
+     {
+      "enabled": true,
+      "name": "router.queue.size",
+      "type": "pull",
+      "value": 0
+     },
+     {
+      "enabled": true,
+      "name": "router.eps.30m",
+      "type": "pull",
+      "value": 0
+     },
+     {
+      "enabled": true,
+      "name": "router.queue.bytes.used",
+      "type": "pull",
+      "value": 0
+     },
+     {
+      "enabled": true,
+      "name": "router.events.dropped",
+      "type": "counter",
+      "value": 0
+     },
+     {
+      "enabled": true,
+      "name": "router.eps.1m",
+      "type": "pull",
+      "value": 0
+     },
+     {
+      "enabled": true,
+      "name": "router.eps.5m",
+      "type": "pull",
+      "value": 0
+     }
+    ],
+    "name": "wazuh-manager-analysisd",
+    "spaces": [],
+    "status": "OK",
+    "timestamp": "2026-12-27T09:14:02.152Z",
+    "uptime": "2026-12-27T09:11:32.972Z"
+   },
+   {
+    "metrics": {
+     "queries": {
+      "received": 64,
+      "received_breakdown": {
+       "global": 64,
+       "global_breakdown": {
+        "db": {
+         "backup": 0,
+         "commit": 0,
+         "sql": 0
+        },
+        "tables": {
+         "agent": {
+          "delete-agent": 0,
+          "disconnect-agents": 1,
+          "get-agent-info": 0,
+          "get-agents-by-connection-status": 0,
+          "get-all-agents": 3,
+          "get-distinct-groups": 15,
+          "insert-agent": 3,
+          "recalculate-agent-group-hashes": 0,
+          "select-agent-group": 0,
+          "set-agent-credentials": 0,
+          "set-agent-groups": 12,
+          "sync-agent-groups-get": 12,
+          "sync-agent-info-get": 0,
+          "sync-agent-info-set": 0,
+          "update-agent-data": 0,
+          "update-connection-status": 0,
+          "update-keepalive": 0,
+          "update-status-code": 0
+         },
+         "belongs": {
+          "get-group-agents": 0
+         },
+         "group": {
+          "delete-group": 0,
+          "find-group": 1,
+          "insert-agent-group": 1,
+          "select-groups": 1
+         }
+        }
+       },
+       "mitre": 0,
+       "mitre_breakdown": {
+        "db": {
+         "sql": 0
+        }
+       }
+      }
+     },
+     "time": {
+      "execution": 14,
+      "execution_breakdown": {
+       "global": 14,
+       "global_breakdown": {
+        "db": {
+         "backup": 0,
+         "commit": 0,
+         "open": 0,
+         "sql": 0
+        },
+        "tables": {
+         "agent": {
+          "delete-agent": 0,
+          "disconnect-agents": 0,
+          "get-agent-info": 0,
+          "get-agents-by-connection-status": 0,
+          "get-all-agents": 0,
+          "get-distinct-groups": 5,
+          "insert-agent": 1,
+          "recalculate-agent-group-hashes": 0,
+          "select-agent-group": 0,
+          "set-agent-credentials": 0,
+          "set-agent-groups": 5,
+          "sync-agent-groups-get": 1,
+          "sync-agent-info-get": 0,
+          "sync-agent-info-set": 0,
+          "update-agent-data": 0,
+          "update-connection-status": 0,
+          "update-keepalive": 0,
+          "update-status-code": 0
+         },
+         "belongs": {
+          "get-group-agents": 0
+         },
+         "group": {
+          "delete-group": 0,
+          "find-group": 0,
+          "insert-agent-group": 0,
+          "select-groups": 0
+         }
+        }
+       },
+       "mitre": 0,
+       "mitre_breakdown": {
+        "db": {
+         "sql": 0
+        }
+       }
+      }
+     }
+    },
+    "name": "wazuh-manager-db",
+    "timestamp": "2026-12-27T09:14:02+00:00",
+    "uptime": "2026-12-27T09:11:32+00:00"
+   }
+  ],
+  "failed_items": [],
+  "total_affected_items": 3,
+  "total_failed_items": 0
+ },
+ "error": 0,
+ "message": "Statistical information for each daemon was successfully read"
+}

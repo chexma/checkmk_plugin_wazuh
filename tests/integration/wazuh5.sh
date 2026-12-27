@@ -6,6 +6,7 @@
 #   wazuh5.sh up             certificates, network, master, worker
 #   wazuh5.sh agents N       enroll and start N agents (wazuh5-agent-1..N)
 #   wazuh5.sh api PATH       GET PATH as API user 'wazuh'
+#   wazuh5.sh request METHOD PATH [JSON]
 #   wazuh5.sh connect NAME   attach the Checkmk container NAME to the network
 #   wazuh5.sh down           remove this script's containers, volumes, network
 set -euo pipefail
@@ -101,5 +102,5 @@ down)
     docker network rm "$NET"
     docker volume rm "$MASTER-certs" "$WORKER-certs" "$MASTER-ca" "$WORKER-ca"
     ;;
-*) sed -n '2,12p' "$0"; exit 2 ;;
+*) sed -n '2,13p' "$0"; exit 2 ;;
 esac

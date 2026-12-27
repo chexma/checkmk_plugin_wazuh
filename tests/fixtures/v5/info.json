@@ -1,0 +1,12 @@
+{
+ "data": {
+  "api_version": "5.0.0",
+  "hostname": "wazuh5-master",
+  "license_name": "GPL 2.0",
+  "license_url": "https://github.com/wazuh/wazuh/blob/v5.0.0-rc3/LICENSE",
+  "revision": "rc3",
+  "timestamp": "2026-12-27T09:13:59Z",
+  "title": "Wazuh API REST"
+ },
+ "error": 0
+}
