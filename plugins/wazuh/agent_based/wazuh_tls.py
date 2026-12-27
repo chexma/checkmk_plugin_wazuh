@@ -52,11 +52,25 @@ def check_wazuh_tls(params: Mapping[str, Any], section: Section) -> CheckResult:
     for ca in bundle.get("certificates") or []:
         if ca.get("signs_active_leaf"):
             yield from _check_validity("Signing CA", ca, params, None)
+    if failure := bundle.get("last_read_failure"):
+        yield Result(
+            state=State.WARN,
+            summary=f"CA bundle for the agents cannot be read: {failure.get('cause')}",
+        )
     if bundle.get("chain_valid") is False:
-        yield Result(state=State.CRIT, summary="Certificate chain is not valid")
+        reason = bundle.get("chain_error")
+        yield Result(
+            state=State.CRIT,
+            summary="Certificate chain is not valid" + (f": {reason}" if reason else ""),
+        )
     if bundle.get("matches_active_leaf") is False:
         yield Result(
             state=State.CRIT, summary="CA bundle for the agents does not match the certificate"
+        )
+    if bundle.get("chain_valid") is None or bundle.get("matches_active_leaf") is None:
+        yield Result(
+            state=State.WARN,
+            summary="Certificate chain cannot be verified, there is no CA bundle for the agents",
         )
 
     for label, value in (

@@ -62,7 +62,7 @@ Download the latest MKP from the [Releases page](https://github.com/chexma/check
 
 ### Cluster
 
-One host for the master is enough for the services of the whole cluster. To monitor the workers as well, create a host per worker with a rule that has the master as *API address* and the name of the worker as *Cluster node*. Workers of Wazuh 5.0 have no API of their own. These hosts get only the services of their node.
+One host for the master is enough for the services of the whole cluster. To monitor the workers as well, create a host per worker with a rule that has the master as *API address* and the name of the worker as *Cluster node*. Workers of Wazuh 5.0 have no API of their own. These hosts get only the services of their node; *Wazuh Manager* is CRIT if the node is not connected. On the host of the master, set the expected number of nodes in the rule for *Wazuh Cluster*: a stopped worker simply disappears from the list of Wazuh.
 
 ### Many agents
 
@@ -70,13 +70,13 @@ SCA and syscheck take one query each per active agent. The Wazuh API allows 300 
 
 ### Piggyback host names
 
-Characters that Checkmk does not allow in host names are replaced by `-`. If two agents would get the same name, the agent ID is appended.
+The name of the agent in lower case; everything but letters, digits and `-` becomes `-`, also dots and underscores (`web_1.example` is the host `web-1-example`). If two agents would get the same name, the agent ID is appended.
 
 ## Upgrading from 0.0.5
 
 - Existing rules keep working. Checkmk 2.4 is no longer supported.
 - Counters of the daemons are now rates with new metric names; the graphs of the old counters end.
-- The queue usage of Wazuh 4.x is now a real percentage. It was too low by a factor of 100, so the levels never applied. The service can now alert.
+- The queue usage is now a real percentage and the service can alert. For analysisd it was too low by a factor of 100, for remoted it was a number of messages. The metric names are the same, so old values in the graphs have the old scale.
 - The password no longer appears in the process list of the Checkmk server.
 - Run a service discovery to get the new services.
 

@@ -39,7 +39,7 @@ def check_wazuh_cluster(params: Mapping[str, Any], section: Section) -> CheckRes
             summary=f"This node: {section['node_name']} ({section['node_type']})",
         )
     nodes = section.get("nodes")
-    if nodes is None:
+    if not nodes:  # a running cluster has at least this node
         yield Result(
             state=State.UNKNOWN,
             summary="No information about the nodes, see the service Wazuh API",
@@ -53,17 +53,13 @@ def check_wazuh_cluster(params: Mapping[str, Any], section: Section) -> CheckRes
         yield Result(state=State.OK, summary=f"{len(nodes)} node(s) connected")
     yield Metric("wazuh_cluster_nodes", len(nodes))
 
-    if nodes and all("n_active_agents" in node for node in nodes):  # not in Wazuh 5.0
+    if all("n_active_agents" in node for node in nodes):  # not in Wazuh 5.0
         yield Metric("wazuh_cluster_active_agents", sum(node["n_active_agents"] for node in nodes))
 
     syncing = [
-        f"{node['name']}: {what} sync in progress"
+        f"{node['name']}: integrity sync in progress"
         for node in nodes
-        for what, key in (
-            ("integrity", "sync_integrity_free"),
-            ("extra-valid", "sync_extravalid_free"),
-        )
-        if not node[key]
+        if not node["sync_integrity_free"]
     ]
     setting = params.get("sync_status", "warn")
     if syncing and setting != "ignore":

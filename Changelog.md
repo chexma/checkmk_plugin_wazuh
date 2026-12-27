@@ -9,7 +9,9 @@
   - Wazuh API: WARN with endpoint and reason if single queries fail; before, they were dropped silently
   - Wazuh Agents: missing permission to read agents is reported instead of "0 agents, OK"
   - Wazuh Daemon: counters are shown as rates (new metric names), wazuh-db shows the time per query
-  - Wazuh Daemon: queue usage of Wazuh 4.x was too low by a factor of 100, so its levels never applied
+  - Wazuh Daemon: queue usage is a real percentage; analysisd was too low by a factor of 100, remoted a number of messages
+  - Wazuh Cluster: removed the check of the "extra-valid" sync, which the API does not report
+  - Wazuh Syscheck: the levels also apply to a scan that does not finish
   - Wazuh Manager: a required process that is not reported is CRIT
   - Wazuh Tasks: timed out tasks count as failed
   - All agents are read, not only the first 500

@@ -58,6 +58,10 @@ def discover_wazuh_manager(section: Section) -> DiscoveryResult:
 
 
 def check_wazuh_manager(params: Mapping[str, Any], section: Section) -> CheckResult:
+    if node := section.get("not_connected"):
+        yield Result(state=State.CRIT, summary=f"Node {node} is not connected to the cluster")
+        return
+
     processes = section["processes"]
     major = section["major"]
     required = {

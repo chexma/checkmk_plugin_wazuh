@@ -38,6 +38,11 @@ RATES: Mapping[str, tuple[str, str, Callable[[float], str]]] = {
         "Rejected logins",
         _per_second,
     ),
+    "http_overload_rejections": (
+        "wazuh_remoted_http_overload_rejections_rate",
+        "Rejected for overload",
+        _per_second,
+    ),
     "events_received": ("wazuh_analysisd_events_received_rate", "Events received", _per_second),
     "events_processed": ("wazuh_analysisd_events_processed_rate", "Events processed", _per_second),
     "events_dropped": ("wazuh_analysisd_events_dropped_rate", "Events dropped", _per_second),

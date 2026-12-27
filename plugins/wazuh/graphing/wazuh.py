@@ -125,6 +125,12 @@ metric_wazuh_remoted_http_auth_rejections_rate = Metric(
     unit=UNIT_PER_SECOND,
     color=Color.RED,
 )
+metric_wazuh_remoted_http_overload_rejections_rate = Metric(
+    name="wazuh_remoted_http_overload_rejections_rate",
+    title=Title("Agent requests rejected for overload"),
+    unit=UNIT_PER_SECOND,
+    color=Color.ORANGE,
+)
 metric_wazuh_remoted_queue_usage = Metric(
     name="wazuh_remoted_queue_usage",
     title=Title("Queue usage of remoted"),
@@ -325,7 +331,11 @@ graph_wazuh_remoted_bytes = Bidirectional(
 graph_wazuh_remoted_http = Graph(
     name="wazuh_remoted_http",
     title=Title("Wazuh agent HTTPS requests"),
-    simple_lines=["wazuh_remoted_http_requests_rate", "wazuh_remoted_http_auth_rejections_rate"],
+    simple_lines=[
+        "wazuh_remoted_http_requests_rate",
+        "wazuh_remoted_http_auth_rejections_rate",
+        "wazuh_remoted_http_overload_rejections_rate",
+    ],
 )
 graph_wazuh_logs = Graph(
     name="wazuh_logs",

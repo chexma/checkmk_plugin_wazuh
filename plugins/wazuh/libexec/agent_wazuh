@@ -31,6 +31,10 @@ class RateLimited(WazuhError):
     """The API refuses requests: max_request_per_minute is reached."""
 
 
+class NoAnswer(WazuhError):
+    """The API did not answer in time."""
+
+
 class WazuhClient:
     """Minimal client for the Wazuh server API (JWT authentication)."""
 
@@ -42,6 +46,7 @@ class WazuhClient:
         self._auth = (username, password)
         self._timeout = timeout
         self._logged_in = False
+        self.partial_errors: list[dict[str, str]] = []
         self._verify = verify
         self.session = requests.Session()
         if not verify:
@@ -60,7 +65,7 @@ class WazuhClient:
         except requests.exceptions.SSLError as exc:
             raise WazuhError(f"TLS error for {self.base_url}: {exc}") from exc
         except requests.exceptions.Timeout as exc:
-            raise WazuhError(f"Timeout after {self._timeout}s: {self.base_url}{path}") from exc
+            raise NoAnswer(f"Timeout after {self._timeout}s: {self.base_url}{path}") from exc
         except requests.exceptions.RequestException as exc:
             raise WazuhError(f"Cannot connect to {self.base_url}: {exc}") from exc
 
@@ -106,9 +111,14 @@ class WazuhClient:
     def data(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         """The 'data' object. Raises if the API reports only failed items."""
         data = self.get(path, params).get("data") or {}
-        failed = data.get("failed_items") or []
-        if failed and not data.get("affected_items"):
-            raise WazuhError(str((failed[0].get("error") or {}).get("message", "unknown error")))
+        if failed := data.get("failed_items") or []:
+            message = str((failed[0].get("error") or {}).get("message", "unknown error"))
+            if not data.get("affected_items"):
+                raise WazuhError(message)
+            ids = ", ".join(str(i) for item in failed for i in item.get("id") or [])
+            self.partial_errors.append(
+                {"endpoint": path, "error": f"partly failed: {message}" + (f" ({ids})" * bool(ids))}
+            )
         return data
 
     def items(self, path: str, params: dict[str, Any] | None = None) -> list[Any]:
@@ -190,27 +200,43 @@ def _present(values: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in values.items() if value is not None}
 
 
+def _percent(part: float | None, whole: float | None) -> float | None:
+    return 100.0 * part / whole if part is not None and whole else None
+
+
 def _remoted(metrics: dict[str, Any]) -> dict[str, dict[str, Any]]:
     transferred = metrics.get("bytes") or {}
-    http = metrics.get("http_server") or {}
-    responses = http.get("responses")
     received = (metrics.get("queues") or {}).get("received") or {}
-    size, usage = received.get("size"), received.get("usage")
-    return {
-        "counters": _present(
-            {
-                "bytes_received": transferred.get("received"),
-                "bytes_sent": transferred.get("sent"),
-                "http_requests": (
-                    sum(r.get("total", 0) for r in responses.values()) if responses else None
-                ),
-                "http_auth_rejections": (http.get("auth_rejections") or {}).get("total"),
-            }
-        ),
-        "gauges": _present({"tcp_sessions": metrics.get("tcp_sessions")}),
+    result: dict[str, dict[str, Any]] = {
+        "counters": {
+            "bytes_received": transferred.get("received"),
+            "bytes_sent": transferred.get("sent"),
+        },
+        "gauges": {"tcp_sessions": metrics.get("tcp_sessions")},
         # usage and size are messages (4.x) or bytes (5.0), never a percentage
-        "queues": {"received": 100.0 * usage / size} if size and usage is not None else {},
+        "queues": {"received": _percent(received.get("usage"), received.get("size"))},
     }
+    if http := metrics.get("http_server"):  # 5.0: agents use HTTPS
+        # The channel for old agents is off by default, its zeros mean nothing
+        if not transferred.get("received"):
+            result = {"counters": {}, "gauges": {}, "queues": {}}
+        budget = http.get("backpressure") or {}
+        deferred = (http.get("downstream") or {}).get("deferred") or {}
+        in_use = budget.get("inflight_bytes")
+        result["counters"] |= {
+            "http_requests": sum(r.get("total", 0) for r in (http.get("responses") or {}).values()),
+            "http_auth_rejections": (http.get("auth_rejections") or {}).get("total"),
+            # Not part of 'responses': shed before any endpoint runs
+            "http_overload_rejections": budget.get("rejected_total", 0)
+            + deferred.get("rejected_total", 0),
+        }
+        result["queues"] |= {
+            "HTTPS requests": _percent(in_use, (in_use or 0) + budget.get("available_bytes", 0)),
+            "HTTPS connections": _percent(
+                budget.get("connections_open"), budget.get("connections_max")
+            ),
+        }
+    return {kind: _present(values) for kind, values in result.items()}
 
 
 def _analysisd_v4(metrics: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -300,8 +326,7 @@ def cluster_node(item: dict[str, Any]) -> dict[str, Any]:
     node = {key: info.get(key) for key in ("name", "type", "version", "ip")}
     if "n_active_agents" in info:  # not in 5.0
         node["n_active_agents"] = info["n_active_agents"]
-    for key in ("sync_integrity_free", "sync_extravalid_free"):
-        node[key] = status.get(key, True)
+    node["sync_integrity_free"] = status.get("sync_integrity_free", True)
     return node
 
 
@@ -325,9 +350,11 @@ def piggyback_names(agents: list[dict[str, Any]]) -> dict[str, str]:
     result: dict[str, str] = {}
     used: set[str] = set()
     for agent in sorted(agents, key=lambda a: a["id"]):
-        name = sanitize_hostname(agent.get("name") or "") or f"wazuh-agent-{agent['id']}"
-        if name in used:
-            name = f"{name[:62 - len(agent['id'])]}-{agent['id']}"
+        base = sanitize_hostname(agent.get("name") or "") or f"wazuh-agent-{agent['id']}"
+        name, suffix = base, f"-{agent['id']}"
+        while name in used:
+            name = base[: 63 - len(suffix)] + suffix
+            suffix += "-x"  # an agent may be named like the result
         used.add(name)
         result[agent["id"]] = name
     return result
@@ -414,7 +441,7 @@ class Collector:
                     f"manager_{key}": manager.get(key, "")
                     for key in ("version", "type", "path", "tz_name", "tz_offset")
                 },
-                "errors": self.errors,
+                "errors": self.errors + self.client.partial_errors,
             },
         )
 
@@ -426,6 +453,11 @@ class Collector:
             )
             if self.major >= 5:
                 self._section("readiness", path, lambda: readiness(status))
+        elif self.args.node and self._is_disconnected(self.args.node):
+            write_section(
+                "manager",
+                {"major": self.major, "processes": {}, "not_connected": self.args.node},
+            )
         self._section(
             "daemon_stats",
             f"{base}/daemons/stats",
@@ -439,6 +471,11 @@ class Collector:
         if self.major >= 5:
             path_tls = f"{base}/daemons/remoted/tls"
             self._section("tls", path_tls, lambda: self.client.first(path_tls))
+
+    def _is_disconnected(self, node: str) -> bool:
+        """True only if the cluster says so, not if the query itself fails."""
+        nodes = self._try("/cluster/nodes", lambda: self.client.items("/cluster/nodes"))
+        return nodes is not None and node not in {item.get("name") for item in nodes}
 
     def _cluster(self, enabled: bool, running: bool, local: dict[str, Any]) -> dict[str, Any]:
         data = {
@@ -512,7 +549,7 @@ class Collector:
         if self.major < 5 and self.args.piggyback_syscheck:
             details.append(("syscheck", "/syscheck/{}/last_scan"))
         failed: dict[str, list[str]] = {}
-        rate_limited = False
+        stopped, last_endpoint = False, ""
 
         for agent in agents:
             active = agent.get("status") == "active"
@@ -520,13 +557,14 @@ class Collector:
                 continue
             print(f"<<<<{names[agent['id']]}>>>>")
             write_section("agent", self._agent(agent))
-            for section, path in details if active and not rate_limited else ():
+            for section, path in details if active and not stopped else ():
                 try:
                     items = self.client.items(path.format(agent["id"]))
                 except WazuhError as exc:
-                    failed.setdefault(path.format("{agent_id}"), []).append(str(exc))
-                    if isinstance(exc, RateLimited):
-                        rate_limited = True
+                    last_endpoint = path.format("{agent_id}")
+                    failed.setdefault(last_endpoint, []).append(str(exc))
+                    if isinstance(exc, (RateLimited, NoAnswer)):
+                        stopped = True
                         break
                     continue
                 if items:
@@ -534,7 +572,7 @@ class Collector:
             print("<<<<>>>>")
 
         for endpoint, messages in failed.items():
-            if rate_limited and "429" in messages[-1]:
+            if stopped and endpoint == last_endpoint:
                 text = f"{messages[-1]}, no more details for the remaining agents"
             else:
                 text = f"{len(messages)} agent(s), first error: {messages[0]}"

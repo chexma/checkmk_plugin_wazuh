@@ -57,7 +57,7 @@ def main():
         )
     rules = call("GET", "/domain-types/rule/collections/all?ruleset_name=special_agents:wazuh")
     for rule in rules["value"]:
-        if host in str(rule["extensions"]["conditions"]):
+        if (rule["extensions"]["conditions"].get("host_name") or {}).get("match_on") == [host]:
             call("DELETE", f"/objects/rule/{rule['id']}", headers={"If-Match": "*"})
     password = Path(password_file).read_text()
     value = {

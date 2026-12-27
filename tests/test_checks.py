@@ -137,6 +137,13 @@ def test_manager_rule_accepts_5x_names_and_reports_typos(section):
     assert worst(check({"required_processes": ["wazuh-remotd"]}, data)) is State.CRIT
 
 
+def test_manager_node_not_connected():
+    data = {"major": 5, "processes": {}, "not_connected": "worker-1"}
+    out = list(wazuh_manager.check_wazuh_manager({}, data))
+    assert worst(out) is State.CRIT
+    assert summary(out) == "Node worker-1 is not connected to the cluster"
+
+
 # ---------------------------------------------------------------- Readiness
 
 
@@ -209,6 +216,20 @@ def test_tls_broken_chain(section, flag):
     )
 
 
+@pytest.mark.parametrize(
+    "bundle, expected",
+    [
+        ({"chain_valid": None, "matches_active_leaf": None}, "cannot be verified"),
+        ({"last_read_failure": {"cause": "cannot be opened", "errno": 2}}, "cannot be opened"),
+    ],
+)
+def test_tls_unusable_bundle_is_not_ok(section, bundle, expected):
+    params = wazuh_tls.check_plugin_wazuh_tls.check_default_parameters
+    out = list(wazuh_tls.check_wazuh_tls(params, tls(section, 100, **bundle)))
+    assert worst(out) is State.WARN
+    assert expected in summary(out)
+
+
 def test_tls_not_available():
     data = {"node": "n", "available": False, "reason": "listener not started"}
     out = list(wazuh_tls.check_wazuh_tls({}, data))
@@ -244,6 +265,8 @@ def test_cluster_too_few_nodes(section):
 def test_cluster_without_health_information(section):
     data = section(5, "cluster")
     del data["nodes"]
+    assert worst(wazuh_cluster.check_wazuh_cluster({}, data)) is State.UNKNOWN
+    data["nodes"] = []
     assert worst(wazuh_cluster.check_wazuh_cluster({}, data)) is State.UNKNOWN
 
 
@@ -474,10 +497,20 @@ def test_syscheck(section, monkeypatch, age, expected):
     assert set(metrics(out)) == {"wazuh_syscheck_scan_age"}
 
 
-def test_syscheck_running_or_never():
-    check = wazuh_syscheck.check_wazuh_syscheck
-    assert worst(check({}, {"start": "2026-12-27T09:25:21+00:00", "end": None})) is State.OK
-    assert worst(check({}, {"start": None, "end": None})) is State.WARN
+@pytest.mark.parametrize("age, expected", [(600, 0), (100000, 1), (200000, 2)])
+def test_syscheck_scan_in_progress(monkeypatch, age, expected):
+    data = {"start": "2026-12-27T09:25:21+00:00", "end": None}
+    start = wazuh_syscheck.parse_timestamp(data["start"])
+    monkeypatch.setattr(wazuh_syscheck.time, "time", lambda: start + age)
+    params = wazuh_syscheck.check_plugin_wazuh_syscheck.check_default_parameters
+    out = list(wazuh_syscheck.check_wazuh_syscheck(params, data))
+    assert worst(out) is State(expected)
+    assert "Scan in progress for" in summary(out)
+
+
+def test_syscheck_never():
+    out = wazuh_syscheck.check_wazuh_syscheck({}, {"start": None, "end": None})
+    assert worst(out) is State.WARN
 
 
 # ---------------------------------------------------------------- Helpers

@@ -5,7 +5,8 @@ license: GPLv2
 distribution: Andre Eckstein & Elvis Ibrahimi
 description:
  This check monitors the age of the last file integrity scan of a Wazuh 4.x
- agent. Levels can be configured. It is {WARN} if there has been no scan yet.
+ agent. Levels can be configured, they also apply to the duration of a running
+ scan. It is {WARN} if there has been no scan yet.
  Wazuh 5.0 has no API for this.
 
 discovery:

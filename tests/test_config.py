@@ -123,7 +123,7 @@ def test_package_lists_all_files():
     existing = {
         str(path.relative_to(PLUGIN.parent))
         for path in PLUGIN.rglob("*")
-        if path.is_file() and path.suffix != ".pyc" and path.name != ".keep"
+        if path.is_file() and path.suffix != ".pyc" and not path.name.startswith(".")
     }
     assert listed == existing
     assert manifest["version.min_required"] == "2.5.0"

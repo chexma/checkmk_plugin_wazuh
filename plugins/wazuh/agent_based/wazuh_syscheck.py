@@ -36,8 +36,13 @@ def check_wazuh_syscheck(params: Mapping[str, Any], section: Section) -> CheckRe
             render_func=render.timespan,
         )
         yield Result(state=State.OK, notice=f"Last scan: {start} to {end}")
-    elif start:
-        yield Result(state=State.OK, summary=f"First scan in progress, started: {start}")
+    elif (started := parse_timestamp(start)) is not None:
+        yield from check_levels(
+            max(0.0, time.time() - started),
+            levels_upper=params.get("scan_age_levels"),
+            label="Scan in progress for",
+            render_func=render.timespan,
+        )
     else:
         yield Result(state=State.WARN, summary="No scan completed yet")
 

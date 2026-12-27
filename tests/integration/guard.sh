@@ -23,7 +23,7 @@ require_no_other_cluster() { # OTHER PREFIX: both at once need too much
 
 start_watchdog() { # PREFIX: kill this cluster when the disk runs low
     (
-        while sleep 3 && ids=$(docker ps -q --filter "name=^$1-") && [[ -n "$ids" ]]; do
+        while sleep 3 && ids=$(docker ps -q --filter "name=^$1-(master|worker|agent-[0-9]+)$") && [[ -n "$ids" ]]; do
             if (($(free_gb) < MIN_RUN_GB)); then
                 # shellcheck disable=SC2086
                 docker kill $ids

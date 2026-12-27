@@ -67,7 +67,9 @@ def test_daemon_stats_have_one_format(run_agent):
             stats["wazuh-analysisd"]["counters"]
         )
         assert set(stats["wazuh-db"]["counters"]) == {"queries", "execution_ms"}
-        assert "received" in stats["wazuh-remoted"]["queues"]
+        assert ({"received"} if major == 4 else {"HTTPS requests", "HTTPS connections"}) == set(
+            stats["wazuh-remoted"]["queues"]
+        )
 
 
 @pytest.mark.parametrize("major, path", [(4, "/manager"), (5, "/cluster/wazuh5-master")])
@@ -75,13 +77,14 @@ def test_remoted_queue_is_a_share_of_its_size(run_agent, major, path):
     body = load_fixture(major, "manager_daemons" if major == 4 else "master_daemons")
     remoted = next(i for i in body["data"]["affected_items"] if "remoted" in i["name"])
     remoted["metrics"]["queues"]["received"] = {"size": 2000, "usage": 500}
+    remoted["metrics"]["bytes"]["received"] = 1  # 5.0: the channel is in use
     overrides = {f"{path}/daemons/stats": body}
     stats = run_agent(major, overrides=overrides)["", "wazuh_daemon_stats"]
-    assert stats["wazuh-remoted"]["queues"] == {"received": 25.0}
+    assert stats["wazuh-remoted"]["queues"]["received"] == 25.0
 
     remoted["metrics"]["queues"]["received"] = {"size": 0, "usage": 500}  # unlimited
     stats = run_agent(major, overrides=overrides)["", "wazuh_daemon_stats"]
-    assert stats["wazuh-remoted"]["queues"] == {}
+    assert "received" not in stats["wazuh-remoted"]["queues"]
 
 
 def test_analysisd_4x_queue_usage_is_a_fraction_and_drops_are_nested(run_agent):
@@ -249,3 +252,91 @@ def test_no_agents_is_told_apart_from_no_permission(run_agent, major, policies, 
     if not allowed:
         assert "agent:read" in errors[0]["error"]
         assert "/agents" not in run_agent.requests
+
+
+def _nodes(*names_):
+    items = [{"name": name} for name in names_]
+    return {"data": {"affected_items": items, "total_affected_items": len(items)}}
+
+
+@pytest.mark.parametrize("major", [4, 5])
+def test_disconnected_node_is_told_apart_from_other_errors(agent, run_agent, major):
+    worker = f"wazuh{major}-worker"
+    gone = agent.WazuhError("Node does not exist")
+    overrides = {
+        f"/cluster/{worker}/{path}": gone
+        for path in ("info", "status", "daemons/stats", "logs/summary", "daemons/remoted/tls")
+    }
+    overrides["/cluster/nodes"] = _nodes(f"wazuh{major}-master")
+    sections = run_agent(major, "--node", worker, overrides=overrides)
+    assert sections["", "wazuh_manager"] == {
+        "major": major,
+        "processes": {},
+        "not_connected": worker,
+    }
+
+    overrides["/cluster/nodes"] = _nodes(f"wazuh{major}-master", worker)
+    assert "manager" not in names(run_agent(major, "--node", worker, overrides=overrides))
+    overrides["/cluster/nodes"] = agent.WazuhError("HTTP 403")
+    assert "manager" not in names(run_agent(major, "--node", worker, overrides=overrides))
+
+
+def test_remoted_5x_reports_the_https_listener(run_agent):
+    path = "/cluster/wazuh5-master/daemons/stats"
+    body = load_fixture(5, "master_daemons")
+    metrics = next(i for i in body["data"]["affected_items"] if "remoted" in i["name"])["metrics"]
+    metrics["http_server"]["backpressure"] = {
+        "available_bytes": 25,
+        "inflight_bytes": 75,
+        "connections_open": 64,
+        "connections_max": 256,
+        "rejected_total": 9,
+    }
+    metrics["http_server"]["downstream"]["deferred"]["rejected_total"] = 1
+    remoted = run_agent(5, overrides={path: body})["", "wazuh_daemon_stats"]["wazuh-remoted"]
+    assert remoted["queues"] == {"HTTPS requests": 75.0, "HTTPS connections": 25.0}
+    assert remoted["counters"]["http_overload_rejections"] == 10
+    # The legacy channel is off: its zeros would look like a measurement
+    assert "bytes_received" not in remoted["counters"]
+    assert remoted["gauges"] == {}
+
+    metrics["queues"]["received"] = {"size": 200, "usage": 20}
+    metrics["bytes"] = {"received": 5, "sent": 6}
+    remoted = run_agent(5, overrides={path: body})["", "wazuh_daemon_stats"]["wazuh-remoted"]
+    assert remoted["queues"]["received"] == 10.0
+    assert remoted["counters"]["bytes_received"] == 5
+    assert "tcp_sessions" in remoted["gauges"]
+
+
+@pytest.mark.parametrize("major, base", [(4, "/manager"), (5, "/cluster/wazuh5-master")])
+def test_partly_failed_answers_are_reported(run_agent, major, base):
+    path = f"{base}/daemons/stats"
+    body = load_fixture(major, "manager_daemons" if major == 4 else "master_daemons")
+    body["data"]["affected_items"] = body["data"]["affected_items"][:1]
+    body["data"]["failed_items"] = [{"error": {"code": 1121, "message": "Socket"}, "id": ["x"]}]
+    sections = run_agent(major, overrides={path: body})
+    assert len(sections["", "wazuh_daemon_stats"]) == 1
+    assert sections["", "wazuh_api"]["errors"] == [
+        {"endpoint": path, "error": "partly failed: Socket (x)"}
+    ]
+
+
+@pytest.mark.parametrize("base", ["web", "a" * 63])
+def test_piggyback_names_stay_unique_when_the_suffix_is_taken(agent, base):
+    agents = [
+        {"id": "001", "name": base},
+        {"id": "002", "name": f"{base[:59]}-003"},
+        {"id": "003", "name": base.upper()},
+    ]
+    names_ = set(agent.piggyback_names(agents).values())
+    assert len(names_) == 3
+    assert all(len(name) <= 63 for name in names_)
+
+
+def test_timeout_stops_the_queries_per_agent(agent, run_agent):
+    """Many timeouts in a row would exceed the time limit of Checkmk and lose everything."""
+    overrides = {"/sca/001": agent.NoAnswer("Timeout after 30s")}
+    sections = run_agent(4, "--piggyback-all-agents", "--piggyback-sca", overrides=overrides)
+    assert not [p for p in run_agent.requests if p.startswith("/sca/") and p != "/sca/001"]
+    assert ("web-2-example", "wazuh_agent") in sections
+    assert "no more details" in sections["", "wazuh_api"]["errors"][0]["error"]
