@@ -1,6 +1,7 @@
 # Design: Wazuh-Plugin für Checkmk 2.5, Wazuh 4.14 und 5.0
 
-Stand: 2026-12-27. Status: Entwurf, wartet auf Freigabe.
+Stand: 2026-12-27. Status: freigegeben ("leg los, sobald der Prüfer fertig ist"),
+danach um die Funde des Prüfers ergänzt.
 
 ## Ziel und Anlass
 
@@ -11,7 +12,7 @@ nicht: `GET /manager/info` fehlt dort, der Agent bricht ab.
 
 **Vom Auftraggeber entschieden:** Wazuh 4.14 und 5.0 werden beide unterstützt.
 Alles, was unten mit *(Vorschlag)* markiert ist, ist eine Festlegung des
-Entwurfs und kann bei der Freigabe geändert werden.
+Entwurfs, keine Vorgabe des Auftraggebers.
 
 ## Ziele
 
@@ -78,7 +79,7 @@ Portierung besteht deshalb aus:
 | Daemon-Statistik | `/manager/daemons/stats` | `/cluster/{node}/daemons/stats` |
 | Logs | `/manager/logs/summary` | `/cluster/{node}/logs/summary` |
 | TLS-Zertifikat | – | `/cluster/{node}/daemons/remoted/tls` |
-| Cluster | `/cluster/status`, `/cluster/healthcheck` | gleich; `enabled` fehlt und gilt als „ja“ |
+| Cluster | `/cluster/status`, `/cluster/healthcheck` | gleich; `enabled` fehlt und gilt als „ja“, `n_active_agents` fehlt: Metrik entfällt statt 0 |
 | Agents | `/agents/summary/status`, `/agents`, `/agents/outdated` | gleich |
 | Ruleset, Tasks | `/rules`, `/decoders`, `/tasks/status` | – |
 | SCA, Syscheck | `/sca/{id}`, `/syscheck/{id}/last_scan` | – |
@@ -92,6 +93,11 @@ damit Items und Regeln erhalten bleiben.
 - Ein einzelner Endpunkt scheitert: Die übrigen Sektionen kommen trotzdem. Der
   Fehler steht in der API-Sektion, und „Wazuh API“ wird WARN mit Endpunkt und
   Ursache (z. B. fehlende Rechte bei 403).
+- SCA und Syscheck kosten in 4.14 je aktivem Agent zwei Abfragen. Bei einem
+  Limit von 300 Abfragen pro Minute (Beispielwert der Spec, wird live geprüft)
+  reicht das für rund 140 Agents. Größere Umgebungen müssen das Limit in Wazuh
+  erhöhen; das steht in README und Regelhilfe. Kein Zwischenspeicher.
+  *(Vorschlag)*
 - 401: einmal neu anmelden. 429 (Rate-Limit): keine weiteren Abfragen pro
   Agent, Meldung über „Wazuh API“.
 
@@ -108,7 +114,7 @@ damit Items und Regeln erhalten bleiben.
 | Service | 4.14 | 5.0 | Änderung |
 |---|---|---|---|
 | Wazuh API | ja | ja | meldet Teilausfälle |
-| Wazuh Manager | ja | ja | Pflichtprozesse je Version; ein ausdrücklich konfigurierter, aber nicht gemeldeter Prozess ist CRIT |
+| Wazuh Manager | ja | ja | Pflichtprozesse je Version; ein konfigurierter, aber nicht gemeldeter Prozess ist CRIT, außer es gibt ihn in dieser Wazuh-Version nicht (5.0: z. B. syscheckd, logcollector, execd); dann nur ein Hinweis in den Details |
 | Wazuh Cluster | ja | ja | Mindestzahl Nodes bleibt |
 | Wazuh Agents | ja | ja | unverändert |
 | Wazuh Agents Outdated | ja | ja | unverändert |
@@ -117,7 +123,7 @@ damit Items und Regeln erhalten bleiben.
 | Wazuh Node Readiness | – | neu | je Daemon `ready`; nicht bereit = WARN, einstellbar |
 | Wazuh Agent TLS Certificate | – | neu | Restlaufzeit WARN < 30, CRIT < 7 Tage; ungültige Kette = CRIT |
 | Wazuh Ruleset, Wazuh Tasks | ja | – | |
-| Wazuh Agent (Piggyback) | ja | ja | unverändert |
+| Wazuh Agent (Piggyback) | ja | ja | Manager und Node nur, wenn gemeldet (fehlen in 5.0) |
 | Wazuh SCA %s, Wazuh Syscheck (Piggyback) | ja | – | doppelte Score- und Alters-Ausgabe entfällt |
 
 Die reinen 4.14-Services werden nach einem Upgrade auf 5.0 bei der nächsten
@@ -127,8 +133,16 @@ Service-Discovery als verschwunden gemeldet.
 - 4.14: wie bisher (analysisd, remoted, syscheckd, logcollector, modulesd, db, execd).
 - 5.0: analysisd, remoted, modulesd, db, clusterd, apid. `authd` ist optional.
 
-**Cluster** *(Vorschlag)*: Detail-Services beschreiben den abgefragten Node.
-Weitere Nodes werden als eigene Hosts angelegt; „Wazuh Cluster“ zeigt alle.
+**Cluster** *(Vorschlag)*: Detail-Services beschreiben genau einen Node, ohne
+Angabe den, der die Abfrage beantwortet. „Wazuh Cluster“ zeigt alle Nodes.
+Weitere Nodes werden als eigene Hosts angelegt. In 5.0 läuft auf Workern keine
+API (`wazuh-manager-apid` gibt es nur auf dem Master). Die Regel bekommt
+deshalb das optionale Feld „Cluster-Node“: Der Host fragt den Master
+(Feld „API-Adresse“) nach diesem Node. Mit gesetztem Node liefert der Agent nur
+die Node-Daten (API, Manager, Daemons, Logs, Readiness, TLS), keine
+clusterweiten Sektionen und kein Piggyback. Das Feld gilt auch für 4.14
+(`/cluster/{node}/...` gibt es dort ebenfalls). Auf Workern ist `apid` in 5.0
+kein Pflichtprozess.
 
 **Zähler und Queues**
 - Fortlaufende Zähler (Bytes, Events, Alerts, Queries) werden mit `get_rate`
@@ -148,7 +162,8 @@ Checks werden an echten Instanzen geprüft:
 2. Einheit und Art (Summe oder Momentanwert) von `wazuh-db` `time.execution`.
 3. Welche Daemons meldet 5.0 bei `daemons/stats`?
 4. Wie sieht Readiness ohne Indexer und mit abgeschaltetem `authd` aus?
-5. Welche Rechte braucht ein Nur-Lese-Benutzer in beiden Versionen?
+5. Welches Rate-Limit gilt ab Werk, und wie antwortet die API darüber?
+6. Welche Rechte braucht ein Nur-Lese-Benutzer in beiden Versionen?
 
 ## Tests
 
