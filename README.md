@@ -103,6 +103,8 @@ One host for the master is enough for the services of the whole cluster. To moni
 
 SCA and syscheck take one query each per active agent. The Wazuh API allows 300 queries per minute by default (`max_request_per_minute`), enough for about 140 agents with both options. When the limit is reached, the remaining agents get no SCA and syscheck data and the service *Wazuh API* reports it. Raise the limit in Wazuh, or give the special agent a longer check interval.
 
+Checkmk stops a special agent after 60 seconds. The agent therefore sends no more queries after 50 seconds: the services that got data keep it, and the service *Wazuh API* reports what is missing.
+
 ### Which agents get piggyback data
 
 With only *disconnected agents* selected, the data of an agent ends as soon as it is active again: its host then keeps the last state, *disconnected*. This suits hosts that are created and removed automatically. To monitor hosts permanently, also select *Include active agents*. SCA and syscheck exist only for active agents and need this option, too.

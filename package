@@ -7,7 +7,8 @@
                 '- Daemon statistics, Logs, Outdated agents\n'
                 '- Wazuh 5.0: Node readiness, Agent TLS certificate\n'
                 '- Wazuh 4.x: Ruleset, Tasks\n'
-                '- Piggyback: Agent status (4.x also SCA, Syscheck) per agent',
+                '- Piggyback: Agent status, SCA, Syscheck (4.x) per agent\n'
+                '- From the Wazuh indexer: Vulnerabilities, Alerts per agent',
  'download_url': 'https://github.com/chexma/checkmk_plugin_wazuh',
  'files': {'cmk_addons_plugins': ['wazuh/agent_based/wazuh_agent.py',
                                   'wazuh/agent_based/wazuh_agents.py',

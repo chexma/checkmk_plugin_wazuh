@@ -5,7 +5,11 @@
   - Wazuh SCA is available on Wazuh 5.0 as well, through the indexer
   - Wazuh Agent: WARN if an active agent does not have the current configuration of its groups (4.14)
   - Wazuh SCA: no score of 0 % if no check of a policy was applicable
-  - A hanging API no longer uses up the time limit of Checkmk: after the first timeout, queries wait 5 seconds at most, after the second one no more are sent. The services that got data keep it
+  - **Changed host labels**: `cmk/wazuh_agent`, `cmk/os_name` and `cmk/os_platform` are now `wazuh/agent`, `wazuh/os_name` and `wazuh/os_platform`, the prefix `cmk/` is reserved for Checkmk. Adapt rules and views that use them; the labels change with the next service discovery
+  - Runs on Checkmk 3.0 (tested with the beta) as well, without names that 3.1 removes
+  - Unexpected errors of the special agent create a crash report, without passwords
+  - A hanging API no longer uses up the time limit of Checkmk: after the first timeout, queries wait 5 seconds at most, after the second one no more are sent. The services that got data keep it. The requests of one run end after 50 seconds, also if many answers are slow
+  - A refused login is not repeated, so that the user does not get locked
   - Fixed: after an unexpected answer about an agent, the service Wazuh API could end up on the host of that agent
   - Fixed: user and node names with a leading "-" broke the call of the special agent
   - Readable messages instead of tracebacks for unusable addresses, unexpected answers and passwords with characters the API cannot read, e.g. "€"

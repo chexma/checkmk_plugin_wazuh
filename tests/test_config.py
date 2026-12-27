@@ -189,3 +189,8 @@ def test_package_lists_all_files():
     }
     assert listed == existing
     assert manifest["version.min_required"] == "2.5.0"
+
+
+def test_agent_has_the_version_of_the_package(agent):
+    package = (PLUGIN.parent.parent / "package").read_text()
+    assert f"'version': '{agent.VERSION}'" in package

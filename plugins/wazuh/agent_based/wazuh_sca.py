@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (C) 2024 CheckMK GmbH - License: GNU General Public License v2
-"""Check plugin: Security Configuration Assessment of an agent (piggyback, 4.x)"""
+"""Check plugin: Security Configuration Assessment of an agent (piggyback)"""
 
 from collections.abc import Mapping
 from typing import Any

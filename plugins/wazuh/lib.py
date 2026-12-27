@@ -13,11 +13,8 @@ Section = Mapping[str, Any]
 
 
 def parse_json(string_table: StringTable) -> Section | None:
-    """Every Wazuh section is one line of JSON."""
-    try:
-        return json.loads(string_table[0][0])
-    except (IndexError, json.JSONDecodeError):
-        return None
+    """Every Wazuh section is one line of JSON. Anything else is a bug: let it crash."""
+    return json.loads(string_table[0][0]) if string_table else None
 
 
 def parse_timestamp(value: str | None) -> float | None:

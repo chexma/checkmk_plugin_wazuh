@@ -19,15 +19,17 @@ class FakeSession:
 
     def __init__(self, handler):
         self.handler = handler
-        self.headers = {}
         self.calls = []
         self.bodies = []
+        self.login_answers = []  # [(status, body)], default: success
 
     def request(self, method, url, params=None, auth=None, timeout=None, verify=None, json=None):
         path = re.split(r":(?:55000|9200)", url, maxsplit=1)[1]
         self.bodies.append(json)
         self.calls.append((method, path, params))
         if path == "/security/user/authenticate":
+            if self.login_answers:
+                return response(*self.login_answers.pop(0))
             return response(200, {"data": {"token": f"token{len(self.calls)}"}})
         return response(*self.handler(method, path, params))
 
@@ -39,7 +41,9 @@ class FakeSession:
 @pytest.fixture
 def make_client(agent):
     def _make(handler, address="wazuh"):
-        client = agent.WazuhClient(address, 55000, "monitoring", "s3cret-Pw", True, 30)
+        client = agent.WazuhClient(
+            address, 55000, "monitoring", agent.Secret("s3cret-Pw"), True, 30
+        )
         client.session = FakeSession(handler)
         return client
 
@@ -132,7 +136,7 @@ def test_paged_reads_all_agents(make_client):
 
 
 def test_ipv6_address_gets_brackets(agent):
-    client = agent.WazuhClient("fe80::1", 55000, "u", "p", True, 30)
+    client = agent.WazuhClient("fe80::1", 55000, "u", agent.Secret("p"), True, 30)
     assert client.base_url == "https://[fe80::1]:55000"
 
 
@@ -152,7 +156,7 @@ def test_cert_check_option_wins_over_the_environment(agent, monkeypatch, verify,
         def close(self):
             pass
 
-    client = agent.WazuhClient("wazuh", 55000, "monitoring", "s3cret-Pw", verify, 30)
+    client = agent.WazuhClient("wazuh", 55000, "monitoring", agent.Secret("s3cret-Pw"), verify, 30)
     client.session.mount("https://", Adapter())
     client.get("/")
     assert seen == [expected, expected]
@@ -160,7 +164,7 @@ def test_cert_check_option_wins_over_the_environment(agent, monkeypatch, verify,
 
 @pytest.mark.parametrize("address", ["a..b", "a" * 80, "https://wazuh", "wazuh/api"])
 def test_unusable_address_is_no_crash(agent, address):
-    client = agent.WazuhClient(address, 55000, "monitoring", "s3cret-Pw", True, 1)
+    client = agent.WazuhClient(address, 55000, "monitoring", agent.Secret("s3cret-Pw"), True, 1)
     client.session.trust_env = False
     client.session.mount("https://wazuh/", requests.adapters.HTTPAdapter(max_retries=0))
     with pytest.raises(agent.WazuhError, match="Login failed"):
@@ -169,7 +173,7 @@ def test_unusable_address_is_no_crash(agent, address):
 
 def test_password_the_api_cannot_accept_is_no_crash(agent):
     """The API decodes the login as Latin-1, there is no way to send a euro sign."""
-    client = agent.WazuhClient("wazuh", 55000, "monitoring", "Preis1€-Pw", True, 1)
+    client = agent.WazuhClient("wazuh", 55000, "monitoring", agent.Secret("Preis1€-Pw"), True, 1)
     with pytest.raises(agent.WazuhError, match="characters") as error:
         client.get("/")
     assert "€" not in str(error.value) and "20ac" not in str(error.value)
@@ -234,7 +238,9 @@ def test_one_slow_query_does_not_stop_the_others(agent, make_client):
 @pytest.fixture
 def make_indexer(agent):
     def _make(handler):
-        client = agent.IndexerClient("indexer", 9200, "checkmk", "s3cret-Pw", True, 30)
+        client = agent.IndexerClient(
+            "indexer", 9200, "checkmk", agent.Secret("s3cret-Pw"), True, 30
+        )
         client.session = FakeSession(handler)
         return client
 
@@ -295,7 +301,7 @@ def test_timeouts_of_api_and_indexer_add_up(agent, make_client):
 
     timeouts = agent.Timeouts()
     clients = [
-        cls("x", 1, "u", "p", True, 30, timeouts)
+        cls("x", 1, "u", agent.Secret("p"), True, 30, timeouts)
         for cls in (agent.IndexerClient, agent.WazuhClient, agent.IndexerClient)
     ]
     messages = []
@@ -305,3 +311,61 @@ def test_timeouts_of_api_and_indexer_add_up(agent, make_client):
             client._send("GET", "/")
         messages.append(str(error.value))
     assert ["30s" in messages[0], "5s" in messages[1], "not queried" in messages[2]] == [True] * 3
+
+
+def test_indexer_login_is_not_repeated(agent, make_indexer):
+    client = make_indexer(lambda *_: (401, {}))
+    for expected in ("HTTP 401", "refused the login"):
+        with pytest.raises(agent.LoginRefused, match=expected):
+            client.search("wazuh-x*", {}, {})
+    assert len(client.session.calls) == 1
+
+
+def test_no_secret_in_crash_reports(agent, make_client, monkeypatch):
+    """Checkmk writes the local variables of a crash into the report."""
+    seen = []
+
+    def crash(self, *_args, **kwargs):
+        seen.append(repr((kwargs, vars(self))))
+        raise RuntimeError("bug")
+
+    client = agent.WazuhClient("wazuh", 55000, "monitoring", agent.Secret("s3cret-Pw"), True, 30)
+    client._token = agent.BearerAuth(agent.Secret("t0ken"))
+    monkeypatch.setattr(requests.Session, "request", crash)
+    for call in (client.login, lambda: client.get("/a")):
+        with pytest.raises(RuntimeError) as error:
+            call()
+        seen += [repr(entry.locals) for entry in error.traceback]
+    assert not any("s3cret-Pw" in text or "t0ken" in text for text in seen)
+
+
+def test_refused_login_is_not_repeated(agent, make_client):
+    """The token expires and the password was changed: do not lock the user."""
+    client = make_client(lambda *_: (401, {"detail": "Invalid token"}))
+    client.session.login_answers = [(200, {"data": {"token": "t"}})] + [(401, {})] * 3
+    for _ in range(3):
+        with pytest.raises(agent.LoginRefused):
+            client.get("/a")
+    assert client.session.logins == 2
+
+
+def test_time_budget_of_the_run(agent, make_client, monkeypatch):
+    """Slow answers without a single timeout must not use up the limit of Checkmk."""
+    now = [1000.0]
+    monkeypatch.setattr(agent.time, "monotonic", lambda: now[0])
+    seen = []
+
+    def handler(*_):
+        now[0] += 20
+        return 200, {"data": {"ok": 1}}
+
+    client = make_client(handler)
+    request = client.session.request
+    client.session.request = lambda *a, **kw: seen.append(kw["timeout"]) or request(*a, **kw)
+    client.get("/a")
+    client.get("/b")
+    client.get("/c")  # only the rest of the budget is left
+    assert seen[-1] == pytest.approx(agent.MAX_RUNTIME - 40)
+    with pytest.raises(agent.NoAnswer, match="time limit"):
+        client.get("/d")
+    assert len(seen) == 1 + 3  # login and three queries

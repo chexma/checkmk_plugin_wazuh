@@ -29,16 +29,16 @@ def host_label_wazuh_agent(section: Section) -> HostLabelGenerator:
     """Host labels of a Wazuh agent
 
     Labels:
-        cmk/wazuh_agent: "yes" for every host with a Wazuh agent
-        cmk/os_platform: platform as reported by the agent, e.g. "ubuntu"
-        cmk/os_name: name of the operating system, e.g. "Ubuntu"
+        wazuh/agent: "yes" for every host with a Wazuh agent
+        wazuh/os_platform: platform as reported by the agent, e.g. "ubuntu"
+        wazuh/os_name: name of the operating system, e.g. "Ubuntu"
         wazuh/group/<group>: "yes" for every group of the agent
     """
-    yield HostLabel("cmk/wazuh_agent", "yes")
+    yield HostLabel("wazuh/agent", "yes")
     if section["os_platform"]:
-        yield HostLabel("cmk/os_platform", section["os_platform"])
+        yield HostLabel("wazuh/os_platform", section["os_platform"])
     if section["os_name"]:
-        yield HostLabel("cmk/os_name", section["os_name"])
+        yield HostLabel("wazuh/os_name", section["os_name"])
     for group in section["group"]:
         yield HostLabel(f"wazuh/group/{group}", "yes")
 

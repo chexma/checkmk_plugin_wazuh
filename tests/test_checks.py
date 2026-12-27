@@ -61,11 +61,12 @@ def section(run_agent):
 
 
 @pytest.mark.parametrize("module", [wazuh_agent, wazuh_api, wazuh_daemon_stats, wazuh_tls])
-def test_parse_empty_or_broken(module):
+def test_parse(module):
     name = module.__name__.rsplit(".", 1)[1]
     parse = getattr(module, f"agent_section_{name}").parse_function
     assert parse([]) is None
-    assert parse([["{broken"]]) is None
+    with pytest.raises(ValueError):  # a bug of the agent must not stay unnoticed
+        parse([["{broken"]])
 
 
 # ---------------------------------------------------------------- Wazuh API
@@ -468,7 +469,8 @@ def test_agent_active(section, monkeypatch, major):
     assert worst(out) is State.OK
     assert ("Manager:" in text(out)) == (major == 4)
     labels = {label.name for label in wazuh_agent.host_label_wazuh_agent(data)}
-    assert {"cmk/wazuh_agent", "cmk/os_name", "wazuh/group/default"} <= labels
+    assert {"wazuh/agent", "wazuh/os_name", "wazuh/group/default"} <= labels
+    assert not any(label.startswith("cmk/") for label in labels)  # reserved for Checkmk
 
 
 @pytest.mark.parametrize("setting, expected", [("warn", State.WARN), ("crit", State.CRIT)])

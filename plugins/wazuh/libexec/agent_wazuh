@@ -21,8 +21,20 @@ from urllib.parse import quote
 
 import requests
 import urllib3
-from cmk.password_store.v1_unstable import parser_add_secret_option, resolve_secret_option
+from requests.auth import AuthBase, HTTPBasicAuth
 
+try:  # Checkmk 3.0, the *_unstable names are removed in 3.1
+    from cmk.password_store.v1 import Secret, parser_add_secret_option, resolve_secret_option
+    from cmk.server_side_programs.v1 import report_agent_crashes
+except ImportError:  # Checkmk 2.5
+    from cmk.password_store.v1_unstable import (
+        Secret,
+        parser_add_secret_option,
+        resolve_secret_option,
+    )
+    from cmk.server_side_programs.v1_unstable import report_agent_crashes
+
+VERSION = "1.0.1"  # of the package, for crash reports
 SUPPORTED_MAJOR_VERSIONS = (4, 5)
 PAGE_SIZE = 500
 INDEXER_DATA = ("vulnerabilities", "alerts", "sca")
@@ -31,10 +43,15 @@ INDEXER_PAUSES = (1, 2)  # seconds before a query is repeated
 # that hangs must not use that up with one full timeout per query.
 TIMEOUT_AFTER_TIMEOUT = 5
 MAX_TIMEOUTS = 2
+MAX_RUNTIME = 50  # seconds for all requests; many slow answers add up as well
 
 
 class WazuhError(Exception):
     """A request failed; the message is meant for the user."""
+
+
+class LoginRefused(WazuhError):
+    """Wrong user name or password."""
 
 
 class RateLimited(WazuhError):
@@ -46,10 +63,24 @@ class NoAnswer(WazuhError):
 
 
 class Timeouts:
-    """Counts the timeouts of all clients of one run, they share the time limit of Checkmk."""
+    """Timeouts and remaining time of one run; all clients share the time limit of Checkmk."""
 
     def __init__(self) -> None:
         self.count = 0
+        self._end = time.monotonic() + MAX_RUNTIME
+
+    def remaining(self) -> float:
+        return self._end - time.monotonic()
+
+
+# Crash reports contain the local variables: secrets stay inside of objects
+class BearerAuth(AuthBase):
+    def __init__(self, token: Secret[str]) -> None:
+        self._token = token
+
+    def __call__(self, r: requests.PreparedRequest) -> requests.PreparedRequest:
+        r.headers["Authorization"] = f"Bearer {self._token.reveal()}"
+        return r
 
 
 class WazuhClient:
@@ -60,17 +91,18 @@ class WazuhClient:
         address: str,
         port: int,
         username: str,
-        password: str,
+        password: Secret[str],
         verify: bool,
         timeout: int,
         timeouts: Timeouts | None = None,
     ) -> None:
         host = f"[{address}]" if ":" in address and not address.startswith("[") else address
         self.base_url = f"https://{host}:{port}"
-        self._auth = (username, password)
+        self._auth = HTTPBasicAuth(username, password.reveal())
+        self._token: BearerAuth | None = None
+        self._refused = False
         self._timeout = timeout
         self._timeouts = timeouts or Timeouts()
-        self._logged_in = False
         self.partial_errors: list[dict[str, str]] = []
         self._verify = verify
         self.session = requests.Session()
@@ -80,7 +112,9 @@ class WazuhClient:
     def _send(self, method: str, path: str, **kwargs: Any) -> requests.Response:
         if (count := self._timeouts.count) >= MAX_TIMEOUTS:
             raise NoAnswer(f"not queried after {count} timeouts")
-        timeout = min(self._timeout, TIMEOUT_AFTER_TIMEOUT) if count else self._timeout
+        if (remaining := self._timeouts.remaining()) <= 0:
+            raise NoAnswer(f"not queried, the time limit of {MAX_RUNTIME}s is used up")
+        timeout = min(self._timeout, remaining, TIMEOUT_AFTER_TIMEOUT if count else self._timeout)
         try:
             # Not Session.verify: REQUESTS_CA_BUNDLE, set in every site, overrides it
             return self.session.request(
@@ -94,7 +128,7 @@ class WazuhClient:
             raise WazuhError(f"TLS error for {self.base_url}: {exc}") from exc
         except requests.exceptions.Timeout as exc:
             self._timeouts.count += 1
-            raise NoAnswer(f"Timeout after {timeout}s: {self.base_url}{path}") from exc
+            raise NoAnswer(f"Timeout after {timeout:.0f}s: {self.base_url}{path}") from exc
         except UnicodeEncodeError as exc:  # its text shows a part of the password
             raise WazuhError(
                 "user name or password contain characters that the server cannot read"
@@ -117,33 +151,35 @@ class WazuhClient:
             detail = (
                 body.get("detail") or body.get("title") or reason or response.reason or "no details"
             )
-            raise WazuhError(f"HTTP {response.status_code}: {detail}")
+            error_type = LoginRefused if response.status_code == 401 else WazuhError
+            raise error_type(f"HTTP {response.status_code}: {detail}")
         if not body:
             raise WazuhError("the answer is not a JSON object, are address and port correct?")
         return body
 
     def login(self) -> None:
-        self.session.headers.pop("Authorization", None)
+        if self._refused:  # trying again with the same password may lock the user
+            raise LoginRefused("not queried, the API refused the login")
         try:
             body = self._json(
                 self._send("POST", "/security/user/authenticate", auth=self._auth),
             )
         except WazuhError as exc:
+            self._refused = isinstance(exc, LoginRefused)
             raise type(exc)(f"Login failed: {exc}") from exc
         data = body.get("data")
         token = data.get("token") if isinstance(data, dict) else None
         if not token:
             raise WazuhError("Login failed: the API sent no token")
-        self.session.headers["Authorization"] = f"Bearer {token}"
-        self._logged_in = True
+        self._token = BearerAuth(Secret(token))
 
     def get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-        if not self._logged_in:
+        if not self._token:
             self.login()
-        response = self._send("GET", path, params=params)
+        response = self._send("GET", path, params=params, auth=self._token)
         if response.status_code == 401:  # token expired
             self.login()
-            response = self._send("GET", path, params=params)
+            response = self._send("GET", path, params=params, auth=self._token)
         return self._json(response)
 
     def data(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -199,7 +235,10 @@ class IndexerClient(WazuhClient):
                 json={"size": 0, "query": {"bool": query}, "aggs": aggs},
             )
 
+        if self._refused:
+            raise LoginRefused("not queried, the indexer refused the login")
         response = send()
+        self._refused = response.status_code == 401
         # OpenSearch refuses queries while it is short of memory, mostly for milliseconds
         for pause in INDEXER_PAUSES:
             if response.status_code != 429:
@@ -809,7 +848,7 @@ class Collector:
                 except WazuhError as exc:
                     last_endpoint = path.format("{agent_id}")
                     failed.setdefault(last_endpoint, []).append(str(exc))
-                    if isinstance(exc, (RateLimited, NoAnswer)):
+                    if isinstance(exc, (LoginRefused, RateLimited, NoAnswer)):
                         stopped = True
                         break
                     continue
@@ -927,6 +966,8 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+# Unexpected errors are not caught, the decorator makes a crash report of them
+@report_agent_crashes("wazuh", VERSION)
 def main(argv: list[str] | None = None) -> int:
     args = parse_arguments(argv)
     timeouts = Timeouts()
@@ -934,7 +975,7 @@ def main(argv: list[str] | None = None) -> int:
         args.hostname,
         args.port,
         args.username,
-        resolve_secret_option(args, "password").reveal(),
+        resolve_secret_option(args, "password"),
         not args.no_cert_check,
         args.timeout,
         timeouts,
@@ -945,7 +986,7 @@ def main(argv: list[str] | None = None) -> int:
             args.indexer_address or args.hostname,
             args.indexer_port,
             args.indexer_username,
-            resolve_secret_option(args, "indexer_password").reveal(),
+            resolve_secret_option(args, "indexer_password"),
             not args.indexer_no_cert_check,
             args.timeout,
             timeouts,
