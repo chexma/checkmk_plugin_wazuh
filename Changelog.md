@@ -1,6 +1,6 @@
 # CHANGELOG
 
-- **1.0.0** - unreleased - Wazuh 5.0, Checkmk 2.5
+- **1.0.0** - 27.12.2026 - Wazuh 5.0, Checkmk 2.5
   - Support for Wazuh 5.0 next to 4.14; the version is detected automatically
   - Requires Checkmk 2.5
   - New services: Wazuh Node Readiness and Wazuh Agent TLS Certificate (5.0)
