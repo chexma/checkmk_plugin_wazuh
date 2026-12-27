@@ -39,6 +39,16 @@ def _agent_arguments(
     args = [f"--hostname={_address(params, host_config)}", "--password-id", params["password"]]
     args += [f"--{name}={params[name]}" for name in VALUES if name in params]
     args += [f"--{name.replace('_', '-')}" for name in FLAGS if params.get(name)]
+    if indexer := params.get("indexer"):
+        args += ["--indexer-password-id", indexer["password"]]
+        args += [
+            f"--indexer-{name}={indexer[name]}"
+            for name in ("address", "port", "username")
+            if name in indexer
+        ]
+        args += [f"--indexer-data={kind}" for kind in indexer["data"]]
+        if indexer.get("no_cert_check"):
+            args.append("--indexer-no-cert-check")
     yield SpecialAgentCommand(command_arguments=args)
 
 

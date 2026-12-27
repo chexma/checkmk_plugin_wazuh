@@ -1,0 +1,93 @@
+{
+ "_shards": {
+  "failed": 0,
+  "skipped": 0,
+  "successful": 1,
+  "total": 1
+ },
+ "aggregations": {
+  "agents": {
+   "buckets": [
+    {
+     "doc_count": 8,
+     "key": "web_1.example",
+     "severe": {
+      "doc_count": 4,
+      "packages": {
+       "buckets": [
+        {
+         "doc_count": 3,
+         "key": "openssl"
+        },
+        {
+         "doc_count": 1,
+         "key": "curl"
+        }
+       ],
+       "doc_count_error_upper_bound": 0,
+       "sum_other_doc_count": 0
+      }
+     },
+     "severity": {
+      "buckets": [
+       {
+        "doc_count": 2,
+        "key": "-",
+        "oldest": {
+         "value": 1797608619000.0,
+         "value_as_string": "2026-12-18T15:43:39.000Z"
+        }
+       },
+       {
+        "doc_count": 2,
+        "key": "Critical",
+        "oldest": {
+         "value": 1789746219000.0,
+         "value_as_string": "2026-09-18T15:43:39.000Z"
+        }
+       },
+       {
+        "doc_count": 2,
+        "key": "High",
+        "oldest": {
+         "value": 1794930219000.0,
+         "value_as_string": "2026-11-17T15:43:39.000Z"
+        }
+       },
+       {
+        "doc_count": 1,
+        "key": "Low",
+        "oldest": {
+         "value": 1797608619000.0,
+         "value_as_string": "2026-12-18T15:43:39.000Z"
+        }
+       },
+       {
+        "doc_count": 1,
+        "key": "Medium",
+        "oldest": {
+         "value": 1797608619000.0,
+         "value_as_string": "2026-12-18T15:43:39.000Z"
+        }
+       }
+      ],
+      "doc_count_error_upper_bound": 0,
+      "sum_other_doc_count": 0
+     }
+    }
+   ],
+   "doc_count_error_upper_bound": 0,
+   "sum_other_doc_count": 0
+  }
+ },
+ "hits": {
+  "hits": [],
+  "max_score": null,
+  "total": {
+   "relation": "eq",
+   "value": 8
+  }
+ },
+ "timed_out": false,
+ "took": 25
+}

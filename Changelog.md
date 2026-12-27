@@ -1,6 +1,10 @@
 # CHANGELOG
 
-- **Unreleased** - More robust special agent
+- **Unreleased** - Security state per host, more robust special agent
+  - New services per host from the Wazuh indexer: Wazuh Vulnerabilities (open ones by severity, age of the oldest critical one) and Wazuh Alerts (critical and high alerts of the last hour). They need the new option "Wazuh indexer" and a user with read access, see README
+  - Wazuh SCA is available on Wazuh 5.0 as well, through the indexer
+  - Wazuh Agent: WARN if an active agent does not have the current configuration of its groups (4.14)
+  - Wazuh SCA: no score of 0 % if no check of a policy was applicable
   - A hanging API no longer uses up the time limit of Checkmk: after the first timeout, queries wait 5 seconds at most, after the second one no more are sent. The services that got data keep it
   - Fixed: after an unexpected answer about an agent, the service Wazuh API could end up on the host of that agent
   - Fixed: user and node names with a leading "-" broke the call of the special agent

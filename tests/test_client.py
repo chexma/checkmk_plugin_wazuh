@@ -1,6 +1,7 @@
 """Special agent: API client (login, errors, paging)."""
 
 import json
+import re
 
 import pytest
 import requests
@@ -20,9 +21,11 @@ class FakeSession:
         self.handler = handler
         self.headers = {}
         self.calls = []
+        self.bodies = []
 
-    def request(self, method, url, params=None, auth=None, timeout=None, verify=None):
-        path = url.split(":55000", 1)[1]
+    def request(self, method, url, params=None, auth=None, timeout=None, verify=None, json=None):
+        path = re.split(r":(?:55000|9200)", url, maxsplit=1)[1]
+        self.bodies.append(json)
         self.calls.append((method, path, params))
         if path == "/security/user/authenticate":
             return response(200, {"data": {"token": f"token{len(self.calls)}"}})
@@ -226,3 +229,64 @@ def test_one_slow_query_does_not_stop_the_others(agent, make_client):
         client.get("/slow")
     client.session.request = answer
     assert client.get("/b") == client.get("/c") == {"data": {}}
+
+
+@pytest.fixture
+def make_indexer(agent):
+    def _make(handler):
+        client = agent.IndexerClient("indexer", 9200, "checkmk", "s3cret-Pw", True, 30)
+        client.session = FakeSession(handler)
+        return client
+
+    return _make
+
+
+def test_indexer_search_needs_no_login(make_indexer):
+    answer = {"_shards": {"total": 1, "failed": 0}, "aggregations": {"agents": {"buckets": []}}}
+    client = make_indexer(lambda *_: (200, answer))
+    assert client.search("wazuh-x*", {"filter": []}, {"agents": {}}) == answer["aggregations"]
+    ((method, path, params),) = client.session.calls
+    assert (method, path) == ("POST", "/wazuh-x*/_search")
+    assert params["ignore_unavailable"] == "true"
+    assert client.session.bodies[0]["size"] == 0  # only aggregations, no documents
+
+
+@pytest.mark.parametrize(
+    "status, body, expected",
+    [
+        (200, {"_shards": {"total": 0, "failed": 0}}, "does not exist"),
+        (200, {"_shards": {"total": 2, "failed": 1}, "aggregations": {}}, "incomplete"),
+        (200, {"_shards": {"total": 2, "failed": 0}, "timed_out": True}, "incomplete"),
+        (
+            403,
+            {"error": {"reason": "no permissions for [x]"}, "status": 403},
+            "403: no permissions",
+        ),
+        (401, {}, "HTTP 401"),
+        (429, {"error": {"reason": "too much data"}}, "HTTP 429"),
+        (200, {}, "not a JSON object"),
+    ],
+)
+def test_indexer_errors(agent, make_indexer, status, body, expected):
+    client = make_indexer(lambda *_: (status, body))
+    with pytest.raises(agent.WazuhError, match=expected) as error:
+        client.search("wazuh-x*", {}, {})
+    assert "s3cret-Pw" not in str(error.value)
+
+
+def test_timeouts_of_api_and_indexer_add_up(agent, make_client):
+    def hang(*_args, **_kwargs):
+        raise requests.exceptions.ReadTimeout("x")
+
+    timeouts = agent.Timeouts()
+    clients = [
+        cls("x", 1, "u", "p", True, 30, timeouts)
+        for cls in (agent.IndexerClient, agent.WazuhClient, agent.IndexerClient)
+    ]
+    messages = []
+    for client in clients:
+        client.session.request = hang
+        with pytest.raises(agent.NoAnswer) as error:
+            client._send("GET", "/")
+        messages.append(str(error.value))
+    assert ["30s" in messages[0], "5s" in messages[1], "not queried" in messages[2]] == [True] * 3

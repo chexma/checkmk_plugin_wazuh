@@ -1,0 +1,47 @@
+{
+ "_shards": {
+  "failed": 0,
+  "skipped": 0,
+  "successful": 8,
+  "total": 8
+ },
+ "aggregations": {
+  "agents": {
+   "buckets": [
+    {
+     "critical": {
+      "doc_count": 1
+     },
+     "doc_count": 3,
+     "key": "web_2.example",
+     "rules": {
+      "buckets": [
+       {
+        "doc_count": 2,
+        "key": "Test: brute force"
+       },
+       {
+        "doc_count": 1,
+        "key": "Test: new user"
+       }
+      ],
+      "doc_count_error_upper_bound": 0,
+      "sum_other_doc_count": 0
+     }
+    }
+   ],
+   "doc_count_error_upper_bound": 0,
+   "sum_other_doc_count": 0
+  }
+ },
+ "hits": {
+  "hits": [],
+  "max_score": null,
+  "total": {
+   "relation": "eq",
+   "value": 3
+  }
+ },
+ "timed_out": false,
+ "took": 7
+}

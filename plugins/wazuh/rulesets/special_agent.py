@@ -9,12 +9,91 @@ from cmk.rulesets.v1.form_specs import (
     DictElement,
     Dictionary,
     Integer,
+    MultipleChoice,
+    MultipleChoiceElement,
     Password,
     String,
     migrate_to_password,
     validators,
 )
 from cmk.rulesets.v1.rule_specs import SpecialAgent, Topic
+
+_ADDRESS = (
+    validators.MatchRegex(
+        r"[^\s/]+\Z",
+        Message("Enter only the host name or IP address, without https://"),
+    ),
+)
+
+
+def _indexer():
+    return Dictionary(
+        title=Title("Wazuh indexer: vulnerabilities and alerts per host"),
+        help_text=Help(
+            "The server API does not have these data, they are in the Wazuh indexer. They go to "
+            "the hosts of the agents: <i>Include active agents in piggyback</i> must be switched "
+            "on. The user needs only read access to a few indices, see the README of the plugin."
+        ),
+        elements={
+            "address": DictElement(
+                required=False,
+                parameter_form=String(
+                    title=Title("Indexer address"),
+                    help_text=Help("Host name or IP address. The default is that of the API."),
+                    custom_validate=_ADDRESS,
+                ),
+            ),
+            "port": DictElement(
+                required=False,
+                parameter_form=Integer(
+                    title=Title("Indexer port"),
+                    prefill=DefaultValue(9200),
+                    custom_validate=(validators.NetworkPort(),),
+                ),
+            ),
+            "username": DictElement(
+                required=True,
+                parameter_form=String(
+                    title=Title("Indexer username"),
+                    custom_validate=(validators.LengthInRange(min_value=1),),
+                ),
+            ),
+            "password": DictElement(
+                required=True,
+                parameter_form=Password(
+                    title=Title("Indexer password"),
+                    migrate=migrate_to_password,
+                ),
+            ),
+            "data": DictElement(
+                required=True,
+                parameter_form=MultipleChoice(
+                    title=Title("Data"),
+                    elements=[
+                        MultipleChoiceElement(
+                            name="vulnerabilities", title=Title("Open vulnerabilities")
+                        ),
+                        MultipleChoiceElement(
+                            name="alerts", title=Title("Severe alerts of the last hour")
+                        ),
+                        MultipleChoiceElement(
+                            name="sca", title=Title("SCA results (Wazuh 5.0 only)")
+                        ),
+                    ],
+                    prefill=DefaultValue(("vulnerabilities", "alerts", "sca")),
+                    custom_validate=(validators.LengthInRange(min_value=1),),
+                ),
+            ),
+            "no_cert_check": DictElement(
+                required=False,
+                parameter_form=BooleanChoice(
+                    title=Title("Disable SSL certificate verification of the indexer"),
+                    help_text=Help("Not recommended for production environments."),
+                    prefill=DefaultValue(False),
+                ),
+            ),
+        },
+    )
 
 
 def _formspec():
@@ -36,12 +115,7 @@ def _formspec():
                         "of the host. Set this if the TLS certificate of the API is only valid "
                         "for a host name, or to query a worker node through the master."
                     ),
-                    custom_validate=(
-                        validators.MatchRegex(
-                            r"[^\s/]+\Z",
-                            Message("Enter only the host name or IP address, without https://"),
-                        ),
-                    ),
+                    custom_validate=_ADDRESS,
                 ),
             ),
             "node": DictElement(
@@ -163,6 +237,7 @@ def _formspec():
                     prefill=DefaultValue(False),
                 ),
             ),
+            "indexer": DictElement(required=False, parameter_form=_indexer()),
         },
     )
 

@@ -1,0 +1,152 @@
+{
+ "_shards": {
+  "failed": 0,
+  "skipped": 0,
+  "successful": 1,
+  "total": 1
+ },
+ "aggregations": {
+  "agents": {
+   "buckets": [
+    {
+     "doc_count": 182,
+     "key": "web_1.example",
+     "policies": {
+      "buckets": [
+       {
+        "doc_count": 182,
+        "key": "cis_amazon_linux_2023",
+        "name": {
+         "buckets": [
+          {
+           "doc_count": 182,
+           "key": "CIS Amazon Linux 2023 Benchmark v1.0.0"
+          }
+         ],
+         "doc_count_error_upper_bound": 0,
+         "sum_other_doc_count": 0
+        },
+        "results": {
+         "buckets": [
+          {
+           "doc_count": 92,
+           "key": "Not applicable"
+          },
+          {
+           "doc_count": 51,
+           "key": "Passed"
+          },
+          {
+           "doc_count": 39,
+           "key": "Failed"
+          }
+         ],
+         "doc_count_error_upper_bound": 0,
+         "sum_other_doc_count": 0
+        }
+       }
+      ],
+      "doc_count_error_upper_bound": 0,
+      "sum_other_doc_count": 0
+     }
+    },
+    {
+     "doc_count": 182,
+     "key": "web_2.example",
+     "policies": {
+      "buckets": [
+       {
+        "doc_count": 182,
+        "key": "cis_amazon_linux_2023",
+        "name": {
+         "buckets": [
+          {
+           "doc_count": 182,
+           "key": "CIS Amazon Linux 2023 Benchmark v1.0.0"
+          }
+         ],
+         "doc_count_error_upper_bound": 0,
+         "sum_other_doc_count": 0
+        },
+        "results": {
+         "buckets": [
+          {
+           "doc_count": 92,
+           "key": "Not applicable"
+          },
+          {
+           "doc_count": 51,
+           "key": "Passed"
+          },
+          {
+           "doc_count": 39,
+           "key": "Failed"
+          }
+         ],
+         "doc_count_error_upper_bound": 0,
+         "sum_other_doc_count": 0
+        }
+       }
+      ],
+      "doc_count_error_upper_bound": 0,
+      "sum_other_doc_count": 0
+     }
+    },
+    {
+     "doc_count": 182,
+     "key": "web_3.example",
+     "policies": {
+      "buckets": [
+       {
+        "doc_count": 182,
+        "key": "cis_amazon_linux_2023",
+        "name": {
+         "buckets": [
+          {
+           "doc_count": 182,
+           "key": "CIS Amazon Linux 2023 Benchmark v1.0.0"
+          }
+         ],
+         "doc_count_error_upper_bound": 0,
+         "sum_other_doc_count": 0
+        },
+        "results": {
+         "buckets": [
+          {
+           "doc_count": 92,
+           "key": "Not applicable"
+          },
+          {
+           "doc_count": 51,
+           "key": "Passed"
+          },
+          {
+           "doc_count": 39,
+           "key": "Failed"
+          }
+         ],
+         "doc_count_error_upper_bound": 0,
+         "sum_other_doc_count": 0
+        }
+       }
+      ],
+      "doc_count_error_upper_bound": 0,
+      "sum_other_doc_count": 0
+     }
+    }
+   ],
+   "doc_count_error_upper_bound": 0,
+   "sum_other_doc_count": 0
+  }
+ },
+ "hits": {
+  "hits": [],
+  "max_score": null,
+  "total": {
+   "relation": "eq",
+   "value": 546
+  }
+ },
+ "timed_out": false,
+ "took": 11
+}

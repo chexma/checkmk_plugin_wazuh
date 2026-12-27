@@ -47,6 +47,8 @@ def test_every_metric_is_defined_and_used():
     emitted |= set(re.findall(r'metric_name="(wazuh_\w+)"', code))
     emitted |= set(re.findall(r'"(wazuh_\w+_rate)"', code))
     emitted |= {f"wazuh_tasks_{s}" for s in ("in_progress", "pending", "done")}
+    emitted |= {f"wazuh_alerts_{s}" for s in ("critical", "high")}
+    emitted |= {f"wazuh_vulnerabilities_{s}" for s in ("critical", "high", "medium", "low")}
     emitted |= {"wazuh_rules_total", "wazuh_decoders_total", "wazuh_tls_remaining_validity"}
     emitted |= {"wazuh_remoted_queue_usage", "wazuh_analysisd_queue_usage"}
     assert emitted == defined
@@ -92,6 +94,26 @@ def test_command_minimal():
     assert args[args.index("--password-id") + 1] is secret
     assert "--hostname=192.0.2.1" in args
     assert "--password" not in args
+
+
+def test_command_indexer():
+    secret = Secret(1)
+    indexer = {"username": "checkmk", "password": secret, "data": ["alerts", "sca"]}
+    base = {"username": "u", "password": Secret(0)}
+    args = command({**base, "indexer": indexer})
+    assert args[args.index("--indexer-password-id") + 1] is secret
+    assert [
+        a for a in args if str(a).startswith("--indexer-") and a != "--indexer-password-id"
+    ] == [
+        "--indexer-username=checkmk",
+        "--indexer-data=alerts",
+        "--indexer-data=sca",
+    ]
+    more = {"address": "indexer.example", "port": 9201, "no_cert_check": True}
+    args = command({**base, "indexer": {**indexer, **more}})
+    assert {"--indexer-address=indexer.example", "--indexer-port=9201"} <= set(args)
+    assert "--indexer-no-cert-check" in args
+    assert not any("indexer" in str(a) for a in command(base))
 
 
 def test_command_options():

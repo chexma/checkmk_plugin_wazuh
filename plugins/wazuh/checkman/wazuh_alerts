@@ -1,0 +1,18 @@
+title: Wazuh: Severe alerts
+agents: wazuh
+catalog: app/wazuh
+license: GPLv2
+distribution: Andre Eckstein & Elvis Ibrahimi
+description:
+ This check shows the number of critical and high alerts of a host within the last
+ hour and the rules that caused most of them. The data comes from the Wazuh
+ indexer, which has to be configured in the rule of the special agent.
+
+ On Wazuh 4.x, alerts with rule level 15 and higher are critical, 12 to 14 are
+ high. On Wazuh 5.0, these are the findings with the levels critical and high.
+
+ By default, the check is {WARN} for one critical alert and {CRIT} for five. High
+ alerts have no default levels.
+
+discovery:
+ One service is created per host with a Wazuh agent.

@@ -8,7 +8,8 @@ description:
 
  It is {WARN} if the agent is pending or never connected. For a disconnected
  agent, {WARN} or {CRIT} can be configured. Levels can be set for the time since
- the last keepalive.
+ the last keepalive. On Wazuh 4.x, it is also {WARN} if an active agent does not
+ have the current configuration of its groups.
 
  The data is assigned to the host with the name of the agent (piggyback).
 

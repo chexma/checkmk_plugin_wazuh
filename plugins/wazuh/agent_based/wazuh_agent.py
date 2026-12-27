@@ -66,6 +66,13 @@ def check_wazuh_agent(params: Mapping[str, Any], section: Section) -> CheckResul
             render_func=render.timespan,
         )
 
+    # Only 4.x reports it. An agent that is away cannot fetch its configuration.
+    if status == "active" and section.get("group_config_status") == "not synced":
+        yield Result(
+            state=State(params.get("state_not_synced", 1)),
+            summary="Group configuration not synchronized",
+        )
+
     system = f"{section['os_name']} {section['os_version']}".strip()
     if section["os_platform"]:
         system = f"{system} ({section['os_platform']})".strip()
@@ -96,6 +103,7 @@ check_plugin_wazuh_agent = CheckPlugin(
     check_default_parameters={
         "disconnected_state": "warn",
         "levels_keepalive_age": ("fixed", (3600.0, 86400.0)),
+        "state_not_synced": 1,
     },
     check_ruleset_name="wazuh_agent",
 )
