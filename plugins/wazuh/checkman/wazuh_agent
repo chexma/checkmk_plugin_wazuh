@@ -1,0 +1,16 @@
+title: Wazuh: Agent
+agents: wazuh
+catalog: app/wazuh
+license: GPLv2
+distribution: Andre Eckstein & Elvis Ibrahimi
+description:
+ This check shows the state of a single Wazuh agent.
+
+ It is {WARN} if the agent is pending or never connected. For a disconnected
+ agent, {WARN} or {CRIT} can be configured. Levels can be set for the time since
+ the last keepalive.
+
+ The data is assigned to the host with the name of the agent (piggyback).
+
+discovery:
+ One service is created per host with a Wazuh agent.

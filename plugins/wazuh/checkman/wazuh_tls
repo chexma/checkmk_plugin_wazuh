@@ -1,0 +1,16 @@
+title: Wazuh: Agent TLS Certificate
+agents: wazuh
+catalog: app/wazuh
+license: GPLv2
+distribution: Andre Eckstein & Elvis Ibrahimi
+description:
+ This check monitors the certificate that a Wazuh 5.0 node presents to its
+ agents, and the CA that signed it.
+
+ It is {WARN} or {CRIT} if one of them expires soon (default: 30 and 7 days,
+ configurable), and {CRIT} if it has expired, if the chain is not valid or if the
+ CA bundle for the agents does not match. It is {UNKNOWN} if the node cannot
+ give information about the certificate.
+
+discovery:
+ One service is created on Wazuh 5.0.

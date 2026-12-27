@@ -1,0 +1,15 @@
+title: Wazuh: Cluster
+agents: wazuh
+catalog: app/wazuh
+license: GPLv2
+distribution: Andre Eckstein & Elvis Ibrahimi
+description:
+ This check monitors the Wazuh cluster.
+
+ It is {CRIT} if the cluster is enabled but not running, {WARN} if fewer nodes
+ than configured are connected, and {UNKNOWN} if the nodes could not be queried.
+ A running synchronisation is {WARN} by default; {CRIT} or {OK} can be
+ configured. A disabled cluster (4.x) is {OK}.
+
+discovery:
+ One service is created.

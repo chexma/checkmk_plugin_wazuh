@@ -1,0 +1,16 @@
+title: Wazuh: Node Readiness
+agents: wazuh
+catalog: app/wazuh
+license: GPLv2
+distribution: Andre Eckstein & Elvis Ibrahimi
+description:
+ This check shows whether the daemons of a Wazuh 5.0 node are ready to process
+ events. A daemon can run without being ready, for example while the indexer is
+ unreachable or content is still being downloaded.
+
+ It is {WARN} if a running daemon is not ready. The state is configurable. The
+ details name the missing content. Stopped daemons are reported by
+ {Wazuh Manager}.
+
+discovery:
+ One service is created on Wazuh 5.0.

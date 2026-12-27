@@ -1,0 +1,11 @@
+title: Wazuh: Tasks
+agents: wazuh
+catalog: app/wazuh
+license: GPLv2
+distribution: Andre Eckstein & Elvis Ibrahimi
+description:
+ This check counts the tasks of a Wazuh 4.x manager, i.e. remote upgrades of
+ agents, per status. Levels can be set for failed and timed out tasks.
+
+discovery:
+ One service is created on Wazuh 4.x.

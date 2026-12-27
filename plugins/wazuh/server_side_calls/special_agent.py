@@ -1,57 +1,46 @@
 #!/usr/bin/env python3
 # Copyright (C) 2024 CheckMK GmbH - License: GNU General Public License v2
-"""Server-Side Calls configuration for Wazuh Special Agent"""
+"""Command line of the Wazuh special agent"""
+
+from collections.abc import Iterator, Mapping
+from typing import Any
 
 from cmk.server_side_calls.v1 import (
+    HostConfig,
     SpecialAgentCommand,
     SpecialAgentConfig,
     noop_parser,
 )
 
+VALUES = ("port", "username", "node", "timeout")
+FLAGS = (
+    "no_cert_check",
+    "piggyback_agents",
+    "piggyback_all_agents",
+    "piggyback_sca",
+    "piggyback_syscheck",
+)
 
-def _agent_arguments(params, host_config):
-    """Convert GUI parameters to command line arguments.
 
-    Args:
-        params: Dictionary from ruleset configuration
-        host_config: Host configuration object with:
-            - host_config.name: Host name
-            - host_config.primary_ip_config.address: IP address
-            - host_config.alias: Host alias
-    """
-    args = [
-        "--hostname",
-        host_config.primary_ip_config.address,
-    ]
+def _address(params: Mapping[str, Any], host_config: HostConfig) -> str:
+    if address := params.get("address"):
+        return address
+    try:
+        return host_config.primary_ip_config.address
+    except ValueError:  # host without IP address
+        return host_config.name
 
-    if "port" in params:
-        args.extend(["--port", str(params["port"])])
 
-    if "username" in params:
-        args.extend(["--username", params["username"]])
-
-    if "password" in params:
-        # Password is an object, use unsafe() to get plain text
-        args.extend(["--password", params["password"].unsafe()])
-
-    if params.get("no_cert_check"):
-        args.append("--no-cert-check")
-
-    if "timeout" in params:
-        args.extend(["--timeout", str(params["timeout"])])
-
-    if params.get("piggyback_agents"):
-        args.append("--piggyback-agents")
-
-    if params.get("piggyback_all_agents"):
-        args.append("--piggyback-all-agents")
-
-    if params.get("piggyback_sca"):
-        args.append("--piggyback-sca")
-
-    if params.get("piggyback_syscheck"):
-        args.append("--piggyback-syscheck")
-
+def _agent_arguments(
+    params: Mapping[str, Any], host_config: HostConfig
+) -> Iterator[SpecialAgentCommand]:
+    # The password travels as a reference into the password store, so it does
+    # not show up in the process list
+    args = ["--hostname", _address(params, host_config), "--password-id", params["password"]]
+    for name in VALUES:
+        if name in params:
+            args += [f"--{name}", str(params[name])]
+    args += [f"--{name.replace('_', '-')}" for name in FLAGS if params.get(name)]
     yield SpecialAgentCommand(command_arguments=args)
 
 

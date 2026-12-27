@@ -1,13 +1,17 @@
 {'author': 'Andre Eckstein & Elvis Ibrahimi',
- 'description': 'Rest based special agent plugin for monitoring Wazuh '
-                'SIEM/XDR.\n'
+ 'description': 'Rest based special agent plugin for monitoring Wazuh SIEM/XDR '
+                '4.14 and 5.0.\n'
                 '\n'
                 'Services:\n'
                 '- Wazuh API, Manager, Cluster, Agents summary\n'
-                '- Daemon statistics, Logs, Ruleset, Outdated agents, Tasks\n'
-                '- Piggyback: Agent status, SCA, Syscheck per agent',
+                '- Daemon statistics, Logs, Outdated agents\n'
+                '- Wazuh 5.0: Node readiness, Agent TLS certificate\n'
+                '- Wazuh 4.x: Ruleset, Tasks\n'
+                '- Piggyback: Agent status (4.x also SCA, Syscheck) per agent',
  'download_url': 'https://github.com/chexma/checkmk_plugin_wazuh',
- 'files': {'cmk_addons_plugins': ['wazuh/agent_based/wazuh_agent.py',
+ 'files': {'cmk_addons_plugins': ['wazuh/.DS_Store',
+                                  'wazuh/agent_based/.DS_Store',
+                                  'wazuh/agent_based/wazuh_agent.py',
                                   'wazuh/agent_based/wazuh_agents.py',
                                   'wazuh/agent_based/wazuh_agents_outdated.py',
                                   'wazuh/agent_based/wazuh_api.py',
@@ -15,18 +19,39 @@
                                   'wazuh/agent_based/wazuh_daemon_stats.py',
                                   'wazuh/agent_based/wazuh_logs.py',
                                   'wazuh/agent_based/wazuh_manager.py',
+                                  'wazuh/agent_based/wazuh_readiness.py',
                                   'wazuh/agent_based/wazuh_ruleset.py',
                                   'wazuh/agent_based/wazuh_sca.py',
                                   'wazuh/agent_based/wazuh_syscheck.py',
                                   'wazuh/agent_based/wazuh_tasks.py',
+                                  'wazuh/agent_based/wazuh_tls.py',
+                                  'wazuh/checkman/wazuh_agent',
+                                  'wazuh/checkman/wazuh_agents',
+                                  'wazuh/checkman/wazuh_agents_outdated',
+                                  'wazuh/checkman/wazuh_api',
+                                  'wazuh/checkman/wazuh_cluster',
+                                  'wazuh/checkman/wazuh_daemon_stats',
+                                  'wazuh/checkman/wazuh_logs',
+                                  'wazuh/checkman/wazuh_manager',
+                                  'wazuh/checkman/wazuh_readiness',
+                                  'wazuh/checkman/wazuh_ruleset',
+                                  'wazuh/checkman/wazuh_sca',
+                                  'wazuh/checkman/wazuh_syscheck',
+                                  'wazuh/checkman/wazuh_tasks',
+                                  'wazuh/checkman/wazuh_tls',
+                                  'wazuh/graphing/.DS_Store',
                                   'wazuh/graphing/wazuh.py',
+                                  'wazuh/lib.py',
                                   'wazuh/libexec/agent_wazuh',
+                                  'wazuh/rulesets/.DS_Store',
                                   'wazuh/rulesets/check_params.py',
                                   'wazuh/rulesets/special_agent.py',
-                                  'wazuh/server_side_calls/special_agent.py']},
+                                  'wazuh/server_side_calls/.DS_Store',
+                                  'wazuh/server_side_calls/special_agent.py',
+                                  'wazuh/special_agents/.DS_Store']},
  'name': 'wazuh',
  'title': 'Wazuh SIEM/XDR',
- 'version': '0.0.5',
- 'version.min_required': '2.4.0p1',
+ 'version': '1.0.0',
+ 'version.min_required': '2.5.0',
  'version.packaged': 'cmk-mkp-tool 1.0.0',
  'version.usable_until': None}

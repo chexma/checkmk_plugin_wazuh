@@ -1,0 +1,11 @@
+title: Wazuh: Ruleset
+agents: wazuh
+catalog: app/wazuh
+license: GPLv2
+distribution: Andre Eckstein & Elvis Ibrahimi
+description:
+ This check shows the number of rules and decoders of a Wazuh 4.x manager. It is
+ {WARN} if there are fewer than configured. Wazuh 5.0 has no API for this.
+
+discovery:
+ One service is created on Wazuh 4.x.
