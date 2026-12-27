@@ -7,12 +7,7 @@
  },
  "aggregations": {
   "agents": {
-   "buckets": [
-    {
-     "doc_count": 116,
-     "key": "web_2.example"
-    }
-   ],
+   "buckets": [],
    "doc_count_error_upper_bound": 0,
    "sum_other_doc_count": 0
   }
@@ -22,9 +17,9 @@
   "max_score": null,
   "total": {
    "relation": "eq",
-   "value": 116
+   "value": 0
   }
  },
  "timed_out": false,
- "took": 6
+ "took": 3
 }

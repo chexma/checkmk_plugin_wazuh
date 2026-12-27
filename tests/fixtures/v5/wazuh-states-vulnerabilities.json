@@ -9,65 +9,69 @@
   "agents": {
    "buckets": [
     {
-     "doc_count": 8,
+     "doc_count": 599,
      "key": "web_1.example",
      "severe": {
-      "doc_count": 4,
+      "doc_count": 165,
       "packages": {
        "buckets": [
         {
-         "doc_count": 3,
-         "key": "openssl"
+         "doc_count": 18,
+         "key": "vim-data"
         },
         {
-         "doc_count": 1,
-         "key": "curl"
+         "doc_count": 18,
+         "key": "vim-minimal"
+        },
+        {
+         "doc_count": 15,
+         "key": "httpd-core"
+        },
+        {
+         "doc_count": 15,
+         "key": "httpd-filesystem"
+        },
+        {
+         "doc_count": 15,
+         "key": "httpd-tools"
         }
        ],
        "doc_count_error_upper_bound": 0,
-       "sum_other_doc_count": 0
+       "sum_other_doc_count": 84
       }
      },
      "severity": {
       "buckets": [
        {
-        "doc_count": 2,
-        "key": "-",
-        "oldest": {
-         "value": 1797608619000.0,
-         "value_as_string": "2026-12-18T15:43:39.000Z"
-        }
-       },
-       {
-        "doc_count": 2,
-        "key": "Critical",
-        "oldest": {
-         "value": 1789746219000.0,
-         "value_as_string": "2026-09-18T15:43:39.000Z"
-        }
-       },
-       {
-        "doc_count": 2,
-        "key": "High",
-        "oldest": {
-         "value": 1794930219000.0,
-         "value_as_string": "2026-11-17T15:43:39.000Z"
-        }
-       },
-       {
-        "doc_count": 1,
-        "key": "Low",
-        "oldest": {
-         "value": 1797608619000.0,
-         "value_as_string": "2026-12-18T15:43:39.000Z"
-        }
-       },
-       {
-        "doc_count": 1,
+        "doc_count": 349,
         "key": "Medium",
         "oldest": {
-         "value": 1797608619000.0,
-         "value_as_string": "2026-12-18T15:43:39.000Z"
+         "value": 1798401429226.0,
+         "value_as_string": "2026-12-27T19:57:09.226Z"
+        }
+       },
+       {
+        "doc_count": 162,
+        "key": "High",
+        "oldest": {
+         "value": 1798401429227.0,
+         "value_as_string": "2026-12-27T19:57:09.227Z"
+        }
+       },
+       {
+        "doc_count": 85,
+        "key": "Low",
+        "oldest": {
+         "value": 1798401429228.0,
+         "value_as_string": "2026-12-27T19:57:09.228Z"
+        }
+       },
+       {
+        "doc_count": 3,
+        "key": "Critical",
+        "oldest": {
+         "value": 1798401429252.0,
+         "value_as_string": "2026-12-27T19:57:09.252Z"
         }
        }
       ],
@@ -85,9 +89,9 @@
   "max_score": null,
   "total": {
    "relation": "eq",
-   "value": 8
+   "value": 599
   }
  },
  "timed_out": false,
- "took": 25
+ "took": 1
 }

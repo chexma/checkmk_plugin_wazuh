@@ -17,12 +17,16 @@
      "rules": {
       "buckets": [
        {
-        "doc_count": 2,
-        "key": "Test: rootkit"
+        "doc_count": 1,
+        "key": "Shellshock attack detected"
        },
        {
         "doc_count": 1,
-        "key": "Test: new admin"
+        "key": "System running out of memory. Availability of the system is in risk."
+       },
+       {
+        "doc_count": 1,
+        "key": "sshd: OpenSSH challenge-response exploit."
        }
       ],
       "doc_count_error_upper_bound": 0,
@@ -43,5 +47,5 @@
   }
  },
  "timed_out": false,
- "took": 10
+ "took": 7
 }

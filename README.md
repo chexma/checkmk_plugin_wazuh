@@ -88,9 +88,9 @@ The server API has no vulnerabilities and no alerts, they are in the indexer. To
 
 2. In the rule, select *Include active agents in piggyback* and fill in *Wazuh indexer*. The default address is that of the API.
 
-The special agent sends one or two queries per kind of data and 500 agents, not per agent. If a query fails, the service *Wazuh API* reports the reason; all other services keep working.
+The special agent sends one or two queries per kind of data and 500 agents, not per agent. If the indexer is short of memory for a moment, the query is repeated. If a query fails, the service *Wazuh API* reports the reason; all other services keep working.
 
-- **Vulnerabilities** need the vulnerability detection of Wazuh. If it is switched off, *Wazuh API* reports that. A host without vulnerabilities is OK only if Wazuh has its package list, otherwise the service is UNKNOWN. Vulnerabilities still under evaluation are not counted.
+- **Vulnerabilities** need the vulnerability detection of Wazuh. If it is switched off, *Wazuh API* reports that. A host without vulnerabilities is OK only if Wazuh has its package list, otherwise the service is UNKNOWN. Vulnerabilities still under evaluation are not counted. Like in the Wazuh dashboard, a vulnerability counts once for every package it affects. The age is the time since Wazuh found it in the installed version: it starts again when a package is updated to a version that is still vulnerable.
 - **Alerts**: on 4.14 rule level 15 and higher is critical, 12 to 14 is high; on 5.0 these are findings with these levels.
 - Disconnected agents keep the services, with the last known state.
 - Agents are matched by their name. If several Wazuh clusters write to one indexer, agents with the same name in two clusters are added up.

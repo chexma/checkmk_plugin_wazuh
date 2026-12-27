@@ -425,15 +425,32 @@ def test_indexer_sections(run_agent, major):
 
     data = sections["web-1-example", "wazuh_vulnerabilities"]
     assert data["scanned"] is True
-    # The one under evaluation is filtered by the indexer
-    assert data["counts"]["critical"] == (1 if major == 4 else 2)
-    assert data["counts"]["unrated"] == (1 if major == 4 else 2)
+    assert data["counts"] == (
+        {"critical": 3, "high": 119, "medium": 262, "low": 65}
+        if major == 4
+        else {"critical": 3, "high": 162, "medium": 349, "low": 85}
+    )
     assert 1.7e9 < data["oldest_critical"] < 1.9e9  # seconds, not milliseconds
-    assert ["openssl", 1 if major == 4 else 3] in data["packages"]
+    assert ["httpd-core", 15] in data["packages"]
+    excluded = run_agent.searches[0][1]["must_not"]
+    assert excluded == [{"term": {"vulnerability.under_evaluation": True}}]
 
     alerts = sections["web-1-example" if major == 4 else "web-2-example", "wazuh_alerts"]
-    assert (alerts["critical"], alerts["high"]) == (1, 2)
-    assert alerts["rules"][0][1] == 2
+    assert (alerts["critical"], alerts["high"]) == ((1, 2) if major == 4 else (1, 1))
+    assert len(alerts["rules"]) == (3 if major == 4 else 2)
+
+
+def test_vulnerabilities_without_a_known_severity(run_agent):
+    answer = load_fixture(4, "wazuh-states-vulnerabilities")
+    (agent_bucket,) = answer["aggregations"]["agents"]["buckets"]
+    for severity in agent_bucket["severity"]["buckets"]:
+        severity["key"] = {"Critical": "-", "High": "None"}.get(severity["key"], severity["key"])
+    sections = run_agent(
+        4, *WITH_INDEXER, overrides={**detection_4x("yes"), VULNERABILITIES: answer}
+    )
+    data = sections["web-1-example", "wazuh_vulnerabilities"]
+    assert data["counts"] == {"unrated": 122, "medium": 262, "low": 65}
+    assert data["oldest_critical"] is None
 
 
 def test_sca_of_5x_has_the_format_of_4x(run_agent):

@@ -10,19 +10,52 @@
    "buckets": [
     {
      "critical": {
+      "doc_count": 3
+     },
+     "doc_count": 177,
+     "key": "web_1.example",
+     "rules": {
+      "buckets": [
+       {
+        "doc_count": 3,
+        "key": "Wazuh VD - Critical severity vulnerability CVE-2026-119618 detected"
+       },
+       {
+        "doc_count": 3,
+        "key": "Wazuh VD - High severity vulnerability CVE-2023-25690 detected"
+       },
+       {
+        "doc_count": 3,
+        "key": "Wazuh VD - High severity vulnerability CVE-2024-38474 detected"
+       },
+       {
+        "doc_count": 3,
+        "key": "Wazuh VD - High severity vulnerability CVE-2025-23048 detected"
+       },
+       {
+        "doc_count": 3,
+        "key": "Wazuh VD - High severity vulnerability CVE-2026-28780 detected"
+       }
+      ],
+      "doc_count_error_upper_bound": 3,
+      "sum_other_doc_count": 162
+     }
+    },
+    {
+     "critical": {
       "doc_count": 1
      },
-     "doc_count": 3,
+     "doc_count": 2,
      "key": "web_2.example",
      "rules": {
       "buckets": [
        {
-        "doc_count": 2,
-        "key": "Test: brute force"
+        "doc_count": 1,
+        "key": "Cryptographic replay attack detected"
        },
        {
         "doc_count": 1,
-        "key": "Test: new user"
+        "key": "Network interface entered promiscuous mode"
        }
       ],
       "doc_count_error_upper_bound": 0,
@@ -39,9 +72,9 @@
   "max_score": null,
   "total": {
    "relation": "eq",
-   "value": 3
+   "value": 179
   }
  },
  "timed_out": false,
- "took": 7
+ "took": 1
 }

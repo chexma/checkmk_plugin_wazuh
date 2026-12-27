@@ -31,8 +31,8 @@ SUFFIXES = {
     "daemons/remoted/tls": "tls",
     "configuration": "configuration",
 }
-# Recorded with tests/integration/record_indexer.py; the SCA results and package
-# lists are real, vulnerabilities and alerts were written into the real indexes
+# Recorded with tests/integration/record_indexer.py. Vulnerabilities and alerts were
+# found by Wazuh itself, on an agent with old packages and with suspicious log lines
 INDEXER_FILES = {
     "wazuh-states-vulnerabilities*": "wazuh-states-vulnerabilities",
     "wazuh-states-inventory-packages*": "wazuh-states-inventory-packages",

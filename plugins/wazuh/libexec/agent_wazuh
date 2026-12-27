@@ -14,6 +14,7 @@ import argparse
 import json
 import re
 import sys
+import time
 from collections.abc import Callable, Iterator
 from typing import Any
 from urllib.parse import quote
@@ -25,6 +26,7 @@ from cmk.password_store.v1_unstable import parser_add_secret_option, resolve_sec
 SUPPORTED_MAJOR_VERSIONS = (4, 5)
 PAGE_SIZE = 500
 INDEXER_DATA = ("vulnerabilities", "alerts", "sca")
+INDEXER_PAUSES = (1, 2)  # seconds before a query is repeated
 # Checkmk stops an agent after 60 seconds and then has no data at all. An API
 # that hangs must not use that up with one full timeout per query.
 TIMEOUT_AFTER_TIMEOUT = 5
@@ -108,7 +110,7 @@ class WazuhClient:
             body = None
         body = body if isinstance(body, dict) else {}
         if response.status_code == 429:
-            raise RateLimited("HTTP 429: request limit of the server reached")
+            raise RateLimited("HTTP 429: request limit of the Wazuh API reached")
         if not response.ok:
             error = body.get("error")  # an object only in answers of the indexer
             reason = str(error.get("reason") or "")[:200] if isinstance(error, dict) else ""
@@ -188,15 +190,25 @@ class IndexerClient(WazuhClient):
     """Client for the Wazuh indexer (OpenSearch), only for aggregations."""
 
     def search(self, index: str, query: dict[str, Any], aggs: dict[str, Any]) -> dict[str, Any]:
-        body = self._json(
-            self._send(
+        def send() -> requests.Response:
+            return self._send(
                 "POST",
                 f"/{index}/_search",
                 auth=self._auth,
                 params={"ignore_unavailable": "true", "allow_no_indices": "true"},
                 json={"size": 0, "query": {"bool": query}, "aggs": aggs},
             )
-        )
+
+        response = send()
+        # OpenSearch refuses queries while it is short of memory, mostly for milliseconds
+        for pause in INDEXER_PAUSES:
+            if response.status_code != 429:
+                break
+            time.sleep(pause)
+            response = send()
+        if response.status_code == 429:
+            raise WazuhError("HTTP 429: the indexer is overloaded or short of memory")
+        body = self._json(response)
         shards = body.get("_shards") or {}
         if not shards.get("total"):
             raise WazuhError("this index does not exist")

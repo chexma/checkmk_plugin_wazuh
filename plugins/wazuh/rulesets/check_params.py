@@ -604,7 +604,10 @@ def _wazuh_vulnerabilities_form():
                 required=False,
                 parameter_form=SimpleLevels(
                     title=Title("Age of the oldest critical vulnerability"),
-                    help_text=Help("Time since Wazuh detected it on this host."),
+                    help_text=Help(
+                        "Time since Wazuh detected it. It starts again when the package is updated "
+                        "to a version that is still vulnerable."
+                    ),
                     form_spec_template=TimeSpan(
                         displayed_magnitudes=[TimeMagnitude.DAY, TimeMagnitude.HOUR]
                     ),

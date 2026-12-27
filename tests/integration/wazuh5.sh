@@ -6,6 +6,7 @@
 #   wazuh5.sh up             certificates, network, master, worker
 #   wazuh5.sh agents N       enroll and start N agents (wazuh5-agent-1..N)
 #   wazuh5.sh indexer        start an indexer, without internet access
+#   wazuh5.sh detection      switch on vulnerability detection: 13 minutes, up to 20 GB
 #   wazuh5.sh search METHOD PATH [JSON]   request to the indexer as admin
 #   wazuh5.sh api PATH       GET PATH as API user 'wazuh'
 #   wazuh5.sh request METHOD PATH [JSON]
@@ -19,7 +20,7 @@ MASTER=wazuh5-master
 WORKER=wazuh5-worker
 STATE="$(cd "$(dirname "$0")/../.." && pwd)/temp/wazuh5-test"
 CERTS="$STATE/certs"
-# The indexer downloads threat intelligence of many GB as soon as it can
+# Without internet access: the image already contains the CVE and rule data
 INDEXER=wazuh5-indexer
 INDEXER_NET=wazuh5-internal
 
@@ -59,7 +60,7 @@ start_node() { # NAME TYPE
         "wazuh/wazuh-manager:$VERSION" -c "cp /src/*.pem /src/$1/*.pem /dst/ && cp /src/root-ca.pem /ca/ &&
             chown -R 0:101 /dst && chmod 750 /dst && chmod 640 /dst/*.pem &&
             chown -R 0:0 /ca && chmod 700 /ca && chmod 644 /ca/*.pem"
-    # The CVE feed takes several GB per node
+    # The manager builds a CVE database of 9 GB, see 'detection'
     docker run --rm --entrypoint cat "wazuh/wazuh-manager:$VERSION" \
         /etc/wazuh-manager/wazuh-manager.conf |
         python3 -Ic 'import re, sys
@@ -117,6 +118,16 @@ start_indexer() {
     docker exec "$INDEXER" bash /securityadmin.sh | tail -1
 }
 
+start_detection() {
+    (($(free_gb) >= 25)) || { echo "25 GB of free space needed" >&2; exit 1; }
+    docker update --memory 5g --memory-swap 5g "$MASTER" >/dev/null
+    docker exec -u 0 "$MASTER" sh -c '
+        sed -i "/<vulnerability-detection>/,/<\/vulnerability-detection>/s#<enabled>no#<enabled>yes#" \
+            /etc/wazuh-manager/wazuh-manager.conf &&
+            /var/wazuh-manager/bin/wazuh-manager-control restart' | tail -1
+    echo "ready when the log says 'CVE feed fully loaded'"
+}
+
 search() { # METHOD PATH [JSON]
     printf 'user = "admin:%s"\n' "$(password indexer-admin)" | docker exec -i "$INDEXER" \
         curl -sk -K - -X "$1" "https://localhost:9200$2" -H 'Content-Type: application/json' \
@@ -147,6 +158,7 @@ agents)
     done
     ;;
 indexer) require_space && start_indexer ;;
+detection) start_detection ;;
 search) search "$2" "$3" "${4:-}" ;;
 api) api GET "$2" ;;
 request) api "$2" "$3" "${4:-}" ;;
@@ -164,5 +176,5 @@ down)
         docker volume rm "$volume" 2>/dev/null || true
     done
     ;;
-*) sed -n '2,15p' "$0"; exit 2 ;;
+*) sed -n '2,16p' "$0"; exit 2 ;;
 esac

@@ -3,6 +3,8 @@
 # Runs on the Docker host. State goes to temp/wazuh4-test/, which git ignores.
 #
 #   wazuh4.sh up             network, master, worker
+#                            WAZUH_DETECTION=1: with vulnerability detection, the master
+#                            downloads the CVE database, see CLAUDE.local.md
 #   wazuh4.sh agents N       enroll and start N agents (wazuh4-agent-1..N)
 #   wazuh4.sh indexer        start an indexer, without internet access
 #   wazuh4.sh search METHOD PATH [JSON]   request to the indexer as admin
@@ -34,7 +36,7 @@ make_conf() { # NAME TYPE: the image's configuration with the cluster switched o
     docker run --rm --entrypoint cat "wazuh/wazuh-manager:$VERSION" /var/ossec/etc/ossec.conf |
         python3 -Ic '
 import re, sys
-name, kind, key, master = sys.argv[1:]
+name, kind, key, master, detection = sys.argv[1:]
 block = f"""<cluster>
     <name>wazuh</name>
     <node_name>{name}</node_name>
@@ -48,13 +50,14 @@ block = f"""<cluster>
   </cluster>"""
 conf, count = re.subn(r"<cluster>.*?</cluster>", block, sys.stdin.read(), flags=re.S)
 assert count == 1, count
-# The CVE feed takes several GB per node within a minute
+# The CVE database takes many GB per node
 conf, count = re.subn(
-    r"(<vulnerability-detection>\s*<enabled>)yes", r"\1no", conf)
+    r"(<vulnerability-detection>\s*<enabled>)yes", r"\1" + detection, conf)
 assert count == 1, count
 conf, count = re.subn(r"https://0\.0\.0\.0:9200", "https://wazuh4-indexer:9200", conf)
 assert count == 1, count
-sys.stdout.write(conf)' "$1" "$2" "$(cat "$STATE/cluster-key")" "$MASTER" >"$STATE/$1.conf"
+sys.stdout.write(conf)' "$1" "$2" "$(cat "$STATE/cluster-key")" "$MASTER" \
+        "$([[ -n "${WAZUH_DETECTION:-}" && "$2" == master ]] && echo yes || echo no)" >"$STATE/$1.conf"
 }
 
 make_certs() { # with the names that the image of the indexer expects
@@ -156,5 +159,5 @@ down)
         docker network rm "$net"
     done
     ;;
-*) sed -n '2,14p' "$0"; exit 2 ;;
+*) sed -n '2,16p' "$0"; exit 2 ;;
 esac

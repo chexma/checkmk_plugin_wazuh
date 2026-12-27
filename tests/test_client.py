@@ -263,7 +263,6 @@ def test_indexer_search_needs_no_login(make_indexer):
             "403: no permissions",
         ),
         (401, {}, "HTTP 401"),
-        (429, {"error": {"reason": "too much data"}}, "HTTP 429"),
         (200, {}, "not a JSON object"),
     ],
 )
@@ -272,6 +271,22 @@ def test_indexer_errors(agent, make_indexer, status, body, expected):
     with pytest.raises(agent.WazuhError, match=expected) as error:
         client.search("wazuh-x*", {}, {})
     assert "s3cret-Pw" not in str(error.value)
+
+
+def test_indexer_short_of_memory_is_asked_again(agent, make_indexer, monkeypatch):
+    pauses = []
+    monkeypatch.setattr(agent.time, "sleep", pauses.append)
+    refused = (429, {"error": {"type": "circuit_breaking_exception", "reason": ""}})
+    answers = iter([refused, (200, {"_shards": {"total": 1}, "aggregations": {"a": 1}})])
+    client = make_indexer(lambda *_: next(answers))
+    assert client.search("wazuh-x*", {}, {}) == {"a": 1}
+    assert pauses == [1]
+
+    client = make_indexer(lambda *_: refused)
+    with pytest.raises(agent.WazuhError, match="short of memory") as error:
+        client.search("wazuh-x*", {}, {})
+    assert not isinstance(error.value, agent.RateLimited)
+    assert len(client.session.calls) == 3
 
 
 def test_timeouts_of_api_and_indexer_add_up(agent, make_client):

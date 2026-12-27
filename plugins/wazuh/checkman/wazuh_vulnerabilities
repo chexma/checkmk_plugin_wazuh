@@ -13,6 +13,9 @@ description:
  set for the number of critical and high ones. Vulnerabilities that are still
  under evaluation are not counted.
 
+ Like in Wazuh, a vulnerability counts once for every package it affects. The age
+ starts again when a package is updated to a version that is still vulnerable.
+
  The check is {UNKNOWN} if Wazuh has neither vulnerabilities nor a usable package
  list of the host. On Wazuh 4.x, it cannot be recognized that the vulnerability
  database is still being downloaded.
