@@ -42,15 +42,20 @@ class WazuhClient:
         self._auth = (username, password)
         self._timeout = timeout
         self._logged_in = False
+        self._verify = verify
         self.session = requests.Session()
-        self.session.verify = verify
         if not verify:
             urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
     def _send(self, method: str, path: str, **kwargs: Any) -> requests.Response:
         try:
+            # Not Session.verify: REQUESTS_CA_BUNDLE, set in every site, overrides it
             return self.session.request(
-                method, f"{self.base_url}{path}", timeout=self._timeout, **kwargs
+                method,
+                f"{self.base_url}{path}",
+                timeout=self._timeout,
+                verify=self._verify,
+                **kwargs,
             )
         except requests.exceptions.SSLError as exc:
             raise WazuhError(f"TLS error for {self.base_url}: {exc}") from exc

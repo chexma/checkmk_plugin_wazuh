@@ -19,10 +19,9 @@ class FakeSession:
     def __init__(self, handler):
         self.handler = handler
         self.headers = {}
-        self.verify = True
         self.calls = []
 
-    def request(self, method, url, params=None, auth=None, timeout=None):
+    def request(self, method, url, params=None, auth=None, timeout=None, verify=None):
         path = url.split(":55000", 1)[1]
         self.calls.append((method, path, params))
         if path == "/security/user/authenticate":
@@ -132,3 +131,25 @@ def test_paged_reads_all_agents(make_client):
 def test_ipv6_address_gets_brackets(agent):
     client = agent.WazuhClient("fe80::1", 55000, "u", "p", True, 30)
     assert client.base_url == "https://[fe80::1]:55000"
+
+
+@pytest.mark.parametrize("verify, expected", [(False, False), (True, "/site/ca.crt")])
+def test_cert_check_option_wins_over_the_environment(agent, monkeypatch, verify, expected):
+    """A Checkmk site sets REQUESTS_CA_BUNDLE, which overrides Session.verify."""
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", "/site/ca.crt")
+    seen = []
+
+    class Adapter(requests.adapters.BaseAdapter):
+        def send(self, request, verify=None, **_kwargs):
+            seen.append(verify)
+            answer = response(200, {"data": {"token": "t"}})
+            answer.request, answer.url = request, request.url
+            return answer
+
+        def close(self):
+            pass
+
+    client = agent.WazuhClient("wazuh", 55000, "monitoring", "s3cret-Pw", verify, 30)
+    client.session.mount("https://", Adapter())
+    client.get("/")
+    assert seen == [expected, expected]
