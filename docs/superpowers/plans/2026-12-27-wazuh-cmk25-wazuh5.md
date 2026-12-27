@@ -35,7 +35,7 @@
 - An unknown node answers HTTP 200 with `failed_items` (5.0: HTTP 404).
 - Agent versions read `Wazuh v4.14.12` (5.0: `v5.0.0`).
 - The CVE feed of the vulnerability detector takes about 5 GB per node within a minute; the test clusters switch it off and are killed when the host has less than 5 GB left.
-- Both versions: 300 requests per minute, 5.0 also 10 logins per minute.
+- Both versions: 300 requests per minute. 18 correct logins within seconds were all accepted by 5.0.
 
 ## Section formats (all JSON, `sep(0)`)
 
@@ -70,7 +70,7 @@ Produces: `WazuhClient(address, port, username, password, verify, timeout)` with
 - [ ] Implement, tests green, commit
 
 ### Task 3: Version detection and collectors
-Produces: `parse_major(api_version: str) -> int`, `CollectorV4(client, node)`, `CollectorV5(client, node)`; `main()`
+Produces: `parse_major(api_version: str) -> int`, `Collector(client, args)`; `main()`
 - [ ] Tests on both fixture sets: the section formats above; one failing endpoint keeps the other sections and is listed in `errors`; 3.x and 6.x abort with a message; with `--node` no cluster-wide sections and no piggyback; on 429 per-agent queries stop
 - [ ] Implement, tests green, commit
 

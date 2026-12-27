@@ -67,7 +67,8 @@ Portierung besteht deshalb aus:
 1. `POST /security/user/authenticate`, danach `GET /`. Hauptversion aus
    `api_version` (führendes `v` erlaubt). Unter 4 oder über 5: Abbruch mit
    klarer Meldung.
-2. Ein Collector pro Hauptversion, beide liefern dieselben Datenstrukturen.
+2. Ein Collector für beide Hauptversionen; sie unterscheiden sich im Basispfad
+   (`/manager` oder `/cluster/{node}`) und in den Funktionen zur Normalisierung.
 3. Ausgabe der Sektionen aus diesen Strukturen, unabhängig von der Version.
 
 | Daten | 4.14 | 5.0 |
@@ -131,7 +132,9 @@ Service-Discovery als verschwunden gemeldet.
 
 **Pflichtprozesse als Standard** *(Vorschlag)*
 - 4.14: wie bisher (analysisd, remoted, syscheckd, logcollector, modulesd, db, execd).
-- 5.0: analysisd, remoted, modulesd, db, clusterd, apid. `authd` ist optional.
+- 5.0: analysisd, remoted, modulesd, db, clusterd. `authd` ist optional, `apid`
+  läuft, wenn die API antwortet.
+- Ist der in der Regel genannte Knoten nicht mit dem Cluster verbunden: CRIT.
 
 **Cluster** *(Vorschlag)*: Detail-Services beschreiben genau einen Node, ohne
 Angabe den, der die Abfrage beantwortet. „Wazuh Cluster“ zeigt alle Nodes.
