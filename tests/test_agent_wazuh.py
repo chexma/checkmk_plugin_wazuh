@@ -217,3 +217,35 @@ def test_agents_never_share_a_piggyback_host(agent):
     assert result["012"] == "wazuh-agent-012"
     assert len(set(result.values())) == len(agents)
     assert all(len(name) <= 63 for name in result.values())
+
+
+@pytest.mark.parametrize("major", [4, 5])
+@pytest.mark.parametrize(
+    "policies, allowed",
+    [
+        ({"rbac_mode": "white"}, False),
+        ({"rbac_mode": "white", "agent:read": {"agent:id:*": "deny"}}, False),
+        ({"rbac_mode": "white", "agent:read": {"agent:id:*": "allow"}}, True),
+        ({"rbac_mode": "black"}, True),
+    ],
+)
+def test_no_agents_is_told_apart_from_no_permission(run_agent, major, policies, allowed):
+    """Without agent:read, the API answers with zeros instead of an error."""
+    zeros = {"active": 0, "disconnected": 0, "never_connected": 0, "pending": 0, "total": 0}
+    empty = {"data": {"affected_items": [], "total_affected_items": 0, "failed_items": []}}
+    sections = run_agent(
+        major,
+        "--piggyback-all-agents",
+        overrides={
+            "/agents/summary/status": {"data": {"connection": zeros}},
+            "/agents/outdated": empty,
+            "/agents": empty,
+            "/security/users/me/policies": {"data": policies},
+        },
+    )
+    assert ({"agents", "agents_outdated"} <= names(sections)) == allowed
+    errors = sections["", "wazuh_api"]["errors"]
+    assert len(errors) == (0 if allowed else 1)
+    if not allowed:
+        assert "agent:read" in errors[0]["error"]
+        assert "/agents" not in run_agent.requests

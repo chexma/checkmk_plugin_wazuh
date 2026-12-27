@@ -350,6 +350,7 @@ class Collector:
         self.client = client
         self.args = args
         self.errors: list[dict[str, str]] = []
+        self.may_read_agents = True
 
     def _try(self, endpoint: str, func: Callable[[], Any]) -> Any:
         """Result of func, or None after noting the error for the Wazuh API service."""
@@ -400,7 +401,8 @@ class Collector:
                     lambda: self._cluster(enabled, running, local),
                 )
             self._global_sections()
-            if self.args.piggyback_agents or self.args.piggyback_all_agents:
+            piggyback = self.args.piggyback_agents or self.args.piggyback_all_agents
+            if piggyback and self.may_read_agents:
                 self._try("/agents", self._piggyback)
 
         write_section(
@@ -454,14 +456,23 @@ class Collector:
                 data["nodes"] = nodes
         return data
 
+    def _agents(self) -> dict[str, Any]:
+        summary = self.client.data("/agents/summary/status")["connection"]
+        if not summary["total"]:
+            # Without permission, the API answers with zeros instead of an error
+            policies = self.client.data("/security/users/me/policies")
+            rules = policies.get("agent:read")
+            allowed = "allow" in rules.values() if rules else policies.get("rbac_mode") == "black"
+            if not allowed:
+                self.may_read_agents = False
+                raise WazuhError("the API user has no permission for agent:read")
+        return summary
+
     def _global_sections(self) -> None:
         client = self.client
-        self._section(
-            "agents",
-            "/agents/summary/status",
-            lambda: client.data("/agents/summary/status")["connection"],
-        )
-        self._section("agents_outdated", "/agents/outdated", self._outdated)
+        self._section("agents", "/agents/summary/status", self._agents)
+        if self.may_read_agents:
+            self._section("agents_outdated", "/agents/outdated", self._outdated)
         if self.major < 5:
             self._section(
                 "ruleset",

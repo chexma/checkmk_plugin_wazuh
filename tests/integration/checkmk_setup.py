@@ -77,17 +77,22 @@ def main():
             "conditions": {"host_name": {"match_on": [host], "operator": "one_of"}},
         },
     )
-    call(
+    run = call(
         "POST",
         "/domain-types/activation_run/actions/activate-changes/invoke",
         {"redirect": False, "sites": [], "force_foreign_changes": True},
         {"If-Match": "*"},
     )
     for _ in range(60):
-        time.sleep(1)
-        running = call("GET", "/domain-types/activation_run/collections/running")["value"]
-        if not running:
+        state = call("GET", f"/objects/activation_run/{run['id']}")["extensions"]
+        if not state["is_running"]:
             break
+        time.sleep(1)
+    else:
+        sys.exit("The activation did not finish within a minute")
+    failed = [s for s in state.get("status_per_site") or [] if s["state"] != "success"]
+    if failed:
+        sys.exit(f"Activation: {failed}")
     print(f"{host}: rule active")
 
 
