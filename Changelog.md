@@ -1,6 +1,6 @@
 # CHANGELOG
 
-- **Unreleased** - Security state per host, more robust special agent
+- **1.1.0** - 27.12.2026 - Security state per host, more robust special agent
   - New services per host from the Wazuh indexer: Wazuh Vulnerabilities (open ones by severity, age of the oldest critical one) and Wazuh Alerts (critical and high alerts of the last hour). They need the new option "Wazuh indexer" and a user with read access, see README
   - Wazuh SCA is available on Wazuh 5.0 as well, through the indexer
   - Wazuh Agent: WARN if an active agent does not have the current configuration of its groups (4.14)

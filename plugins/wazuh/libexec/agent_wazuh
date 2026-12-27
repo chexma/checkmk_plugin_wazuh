@@ -34,7 +34,7 @@ except ImportError:  # Checkmk 2.5
     )
     from cmk.server_side_programs.v1_unstable import report_agent_crashes
 
-VERSION = "1.0.1"  # of the package, for crash reports
+VERSION = "1.1.0"  # of the package, for crash reports
 SUPPORTED_MAJOR_VERSIONS = (4, 5)
 PAGE_SIZE = 500
 INDEXER_DATA = ("vulnerabilities", "alerts", "sca")
