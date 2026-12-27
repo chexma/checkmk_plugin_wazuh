@@ -120,7 +120,9 @@ WARN if a daemon is not ready.
 | Metric | WARN | CRIT |
 |--------|------|------|
 | Errors | 1 | 10 |
-| Warnings | 10 | 50 |
+| Warnings | - | - |
+
+A critical entry is always CRIT. Warnings do not alert by default because Wazuh logs many of them in normal operation.
 
 ### Wazuh Agents Outdated
 | Metric | WARN | CRIT |

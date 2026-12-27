@@ -62,7 +62,7 @@ check_plugin_wazuh_logs = CheckPlugin(
     check_function=check_wazuh_logs,
     check_default_parameters={
         "error_levels": ("fixed", (1, 10)),
-        "warning_levels": ("fixed", (10, 50)),
+        "warning_levels": ("no_levels", None),  # normal operation logs many warnings
     },
     check_ruleset_name="wazuh_logs",
 )

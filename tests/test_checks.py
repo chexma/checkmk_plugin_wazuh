@@ -410,6 +410,21 @@ def test_logs(section, major):
     }
 
 
+def test_logs_warnings_alone_do_not_alert_by_default():
+    """A healthy, idle Wazuh 5.0 logs hundreds of warnings."""
+    params = wazuh_logs.check_plugin_wazuh_logs.check_default_parameters
+    stats = {"all": 200, "critical": 0, "error": 0, "warning": 200, "info": 0}
+    data = {"totals": stats, "components": {}}
+    out = list(wazuh_logs.check_wazuh_logs(params, data))
+    assert worst(out) is State.OK
+    assert metrics(out)["wazuh_log_warnings"] == 200
+    assert worst(wazuh_logs.check_wazuh_logs({"warning_levels": ("fixed", (10, 50))}, data)) is (
+        State.CRIT
+    )
+    data["totals"] = {**stats, "error": 1}
+    assert worst(wazuh_logs.check_wazuh_logs(params, data)) is State.WARN
+
+
 def test_logs_critical():
     stats = {"all": 1, "critical": 1, "error": 0, "warning": 0, "info": 0}
     out = list(wazuh_logs.check_wazuh_logs({}, {"totals": stats, "components": {"x": stats}}))

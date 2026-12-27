@@ -1,5 +1,8 @@
 # CHANGELOG
 
+- **1.0.1** - 27.12.2026 - Fewer false alarms
+  - Wazuh Logs: warnings no longer alert by default, levels can still be set by rule
+
 - **1.0.0** - 27.12.2026 - Wazuh 5.0, Checkmk 2.5
   - Support for Wazuh 5.0 next to 4.14; the version is detected automatically
   - Requires Checkmk 2.5

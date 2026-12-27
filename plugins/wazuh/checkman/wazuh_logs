@@ -7,7 +7,8 @@ description:
  This check counts critical, error and warning entries among the latest 2000
  entries of the manager log.
 
- It is {CRIT} if there is a critical entry. Levels for errors and warnings can be
+ It is {CRIT} if there is a critical entry. Levels for errors (default: 1 and 10)
+ and warnings (default: none, Wazuh logs many of them in normal operation) can be
  configured. An entry counts until newer ones have replaced it.
 
 discovery:

@@ -299,7 +299,10 @@ def _wazuh_logs_form():
                 required=False,
                 parameter_form=SimpleLevels(
                     title=Title("Warning log entries"),
-                    help_text=Help("Number of warnings among the latest 2000 log entries"),
+                    help_text=Help(
+                        "Number of warnings among the latest 2000 log entries. By default, "
+                        "warnings do not alert: Wazuh logs many of them in normal operation."
+                    ),
                     form_spec_template=Integer(),
                     level_direction=LevelDirection.UPPER,
                     prefill_fixed_levels=DefaultValue(value=(10, 50)),
