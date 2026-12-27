@@ -80,6 +80,7 @@ up)
     start_watchdog wazuh4
     ;;
 agents)
+    for _ in $(seq 60); do api GET / 2>/dev/null | grep -q api_version && break; sleep 2; done
     for i in $(seq 1 "$2"); do
         docker run -d --name "wazuh4-agent-$i" --hostname "wazuh4-agent-$i" --network "$NET" \
             --memory 512m -e WAZUH_MANAGER_SERVER="$MASTER" -e WAZUH_AGENT_NAME="web_$i.example" \

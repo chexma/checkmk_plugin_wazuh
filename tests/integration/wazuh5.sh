@@ -96,6 +96,7 @@ up)
     start_watchdog wazuh5
     ;;
 agents)
+    for _ in $(seq 60); do api GET / 2>/dev/null | grep -q api_version && break; sleep 2; done
     for i in $(seq 1 "$2"); do
         token=$(api POST /agents/enrollment-tokens "{\"address\": \"$MASTER\", \"embed_ca\": true}" |
             sed -n 's/.*"token": *"\([^"]*\)".*/\1/p')
