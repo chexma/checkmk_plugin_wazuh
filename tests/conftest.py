@@ -29,7 +29,24 @@ SUFFIXES = {
     "daemons/stats": "daemons",
     "logs/summary": "logs",
     "daemons/remoted/tls": "tls",
+    "configuration": "configuration",
 }
+# Recorded with tests/integration/record_indexer.py. Vulnerabilities and alerts were
+# found by Wazuh itself, on an agent with old packages and with suspicious log lines
+INDEXER_FILES = {
+    "wazuh-states-vulnerabilities*": "wazuh-states-vulnerabilities",
+    "wazuh-states-inventory-packages*": "wazuh-states-inventory-packages",
+    "wazuh-states-sca*": "wazuh-states-sca",
+    "wazuh-findings-v5-*": "wazuh-findings-v5",
+    "wazuh-alerts-4.x-*": "wazuh-alerts-4.x",
+}
+INDEXER_OPTIONS = (
+    "--indexer-username=checkmk",
+    "--indexer-password=y",
+    "--indexer-data=vulnerabilities",
+    "--indexer-data=alerts",
+    "--indexer-data=sca",
+)
 
 
 @pytest.fixture(scope="session")
@@ -84,12 +101,14 @@ def parse_agent_output(text):
 def run_agent(agent, monkeypatch, capsys):
     """Run main() against the recorded answers of one Wazuh major version.
 
-    overrides: {path: answer dict or WazuhError to raise}
-    Returns {(host, section): data}; the requested paths are in run_agent.requests.
+    overrides: {path or index: answer dict or WazuhError to raise}
+    Returns {(host, section): data}; the requested paths are in run_agent.requests,
+    the queries of the indexer as (index, query, aggs) in run_agent.searches.
     """
 
     def _run(major, *options, overrides=None):
         _run.requests = []
+        _run.searches = []
 
         def get(_self, path, params=None):
             _run.requests.append(path)
@@ -98,10 +117,19 @@ def run_agent(agent, monkeypatch, capsys):
                 raise answer
             return copy.deepcopy(answer) if answer else load_fixture(major, fixture_name(path))
 
+        def search(_self, index, query, aggs):
+            _run.searches.append((index, query, aggs))
+            answer = (overrides or {}).get(index)
+            if isinstance(answer, Exception):
+                raise answer
+            answer = answer or load_fixture(major, INDEXER_FILES[index])
+            return copy.deepcopy(answer["aggregations"])
+
         monkeypatch.setattr(agent.WazuhClient, "get", get)
+        monkeypatch.setattr(agent.IndexerClient, "search", search)
         code = agent.main(["--hostname", "wazuh", "--password", "x", *options])
         captured = capsys.readouterr()
-        _run.stderr = captured.err
+        _run.stdout, _run.stderr = captured.out, captured.err
         _run.code = code
         return {
             key: json.loads(table[0][0]) for key, table in parse_agent_output(captured.out).items()

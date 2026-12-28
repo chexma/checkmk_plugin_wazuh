@@ -1,0 +1,97 @@
+{
+ "_shards": {
+  "failed": 0,
+  "skipped": 0,
+  "successful": 1,
+  "total": 1
+ },
+ "aggregations": {
+  "agents": {
+   "buckets": [
+    {
+     "doc_count": 599,
+     "key": "web_1.example",
+     "severe": {
+      "doc_count": 165,
+      "packages": {
+       "buckets": [
+        {
+         "doc_count": 18,
+         "key": "vim-data"
+        },
+        {
+         "doc_count": 18,
+         "key": "vim-minimal"
+        },
+        {
+         "doc_count": 15,
+         "key": "httpd-core"
+        },
+        {
+         "doc_count": 15,
+         "key": "httpd-filesystem"
+        },
+        {
+         "doc_count": 15,
+         "key": "httpd-tools"
+        }
+       ],
+       "doc_count_error_upper_bound": 0,
+       "sum_other_doc_count": 84
+      }
+     },
+     "severity": {
+      "buckets": [
+       {
+        "doc_count": 349,
+        "key": "Medium",
+        "oldest": {
+         "value": 1798401429226.0,
+         "value_as_string": "2026-12-27T19:57:09.226Z"
+        }
+       },
+       {
+        "doc_count": 162,
+        "key": "High",
+        "oldest": {
+         "value": 1798401429227.0,
+         "value_as_string": "2026-12-27T19:57:09.227Z"
+        }
+       },
+       {
+        "doc_count": 85,
+        "key": "Low",
+        "oldest": {
+         "value": 1798401429228.0,
+         "value_as_string": "2026-12-27T19:57:09.228Z"
+        }
+       },
+       {
+        "doc_count": 3,
+        "key": "Critical",
+        "oldest": {
+         "value": 1798401429252.0,
+         "value_as_string": "2026-12-27T19:57:09.252Z"
+        }
+       }
+      ],
+      "doc_count_error_upper_bound": 0,
+      "sum_other_doc_count": 0
+     }
+    }
+   ],
+   "doc_count_error_upper_bound": 0,
+   "sum_other_doc_count": 0
+  }
+ },
+ "hits": {
+  "hits": [],
+  "max_score": null,
+  "total": {
+   "relation": "eq",
+   "value": 599
+  }
+ },
+ "timed_out": false,
+ "took": 1
+}

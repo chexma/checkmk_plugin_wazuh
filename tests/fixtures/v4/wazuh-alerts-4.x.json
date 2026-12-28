@@ -1,0 +1,51 @@
+{
+ "_shards": {
+  "failed": 0,
+  "skipped": 0,
+  "successful": 3,
+  "total": 3
+ },
+ "aggregations": {
+  "agents": {
+   "buckets": [
+    {
+     "critical": {
+      "doc_count": 1
+     },
+     "doc_count": 3,
+     "key": "web_1.example",
+     "rules": {
+      "buckets": [
+       {
+        "doc_count": 1,
+        "key": "Shellshock attack detected"
+       },
+       {
+        "doc_count": 1,
+        "key": "System running out of memory. Availability of the system is in risk."
+       },
+       {
+        "doc_count": 1,
+        "key": "sshd: OpenSSH challenge-response exploit."
+       }
+      ],
+      "doc_count_error_upper_bound": 0,
+      "sum_other_doc_count": 0
+     }
+    }
+   ],
+   "doc_count_error_upper_bound": 0,
+   "sum_other_doc_count": 0
+  }
+ },
+ "hits": {
+  "hits": [],
+  "max_score": null,
+  "total": {
+   "relation": "eq",
+   "value": 3
+  }
+ },
+ "timed_out": false,
+ "took": 7
+}

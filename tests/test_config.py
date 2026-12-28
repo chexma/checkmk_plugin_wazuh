@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from cmk.rulesets.v1.form_specs import Dictionary, SimpleLevels, TimeSpan
+from cmk.rulesets.v1.form_specs.validators import ValidationError
 from cmk.rulesets.v1.rule_specs import CheckParameters, HostAndItemCondition
 from cmk.server_side_calls.v1 import HostConfig, IPv4Config, Secret
 from cmk_addons.plugins.wazuh.graphing import wazuh as graphing
@@ -46,6 +47,8 @@ def test_every_metric_is_defined_and_used():
     emitted |= set(re.findall(r'metric_name="(wazuh_\w+)"', code))
     emitted |= set(re.findall(r'"(wazuh_\w+_rate)"', code))
     emitted |= {f"wazuh_tasks_{s}" for s in ("in_progress", "pending", "done")}
+    emitted |= {f"wazuh_alerts_{s}" for s in ("critical", "high")}
+    emitted |= {f"wazuh_vulnerabilities_{s}" for s in ("critical", "high", "medium", "low")}
     emitted |= {"wazuh_rules_total", "wazuh_decoders_total", "wazuh_tls_remaining_validity"}
     emitted |= {"wazuh_remoted_queue_usage", "wazuh_analysisd_queue_usage"}
     assert emitted == defined
@@ -89,8 +92,28 @@ def test_command_minimal():
     secret = Secret(0)
     args = command({"username": "monitoring", "password": secret})
     assert args[args.index("--password-id") + 1] is secret
-    assert args[args.index("--hostname") + 1] == "192.0.2.1"
+    assert "--hostname=192.0.2.1" in args
     assert "--password" not in args
+
+
+def test_command_indexer():
+    secret = Secret(1)
+    indexer = {"username": "checkmk", "password": secret, "data": ["alerts", "sca"]}
+    base = {"username": "u", "password": Secret(0)}
+    args = command({**base, "indexer": indexer})
+    assert args[args.index("--indexer-password-id") + 1] is secret
+    assert [
+        a for a in args if str(a).startswith("--indexer-") and a != "--indexer-password-id"
+    ] == [
+        "--indexer-username=checkmk",
+        "--indexer-data=alerts",
+        "--indexer-data=sca",
+    ]
+    more = {"address": "indexer.example", "port": 9201, "no_cert_check": True}
+    args = command({**base, "indexer": {**indexer, **more}})
+    assert {"--indexer-address=indexer.example", "--indexer-port=9201"} <= set(args)
+    assert "--indexer-no-cert-check" in args
+    assert not any("indexer" in str(a) for a in command(base))
 
 
 def test_command_options():
@@ -105,16 +128,55 @@ def test_command_options():
         "piggyback_sca": False,
     }
     args = command(params)
-    assert args[args.index("--hostname") + 1] == "master.example"
-    assert args[args.index("--node") + 1] == "worker-1"
-    assert args[args.index("--port") + 1] == "55001"
+    assert {"--hostname=master.example", "--node=worker-1", "--port=55001"} <= set(args)
     assert "--no-cert-check" in args and "--piggyback-all-agents" in args
     assert "--piggyback-sca" not in args
 
 
 def test_command_host_without_ip_uses_its_name():
     args = command({"username": "u", "password": Secret(0)}, ip=None)
-    assert args[args.index("--hostname") + 1] == "wazuh.example"
+    assert "--hostname=wazuh.example" in args
+
+
+def test_agent_understands_values_with_a_leading_dash(agent):
+    params = {"username": "-mon", "password": Secret(0), "node": "-n1", "address": "-a"}
+    args = agent.parse_arguments(["x" if isinstance(a, Secret) else a for a in command(params)])
+    assert (args.username, args.node, args.hostname) == ("-mon", "-n1", "-a")
+
+
+def accepts(form, value):
+    try:
+        for validate in form.custom_validate or ():
+            validate(value)
+    except ValidationError:
+        return False
+    return True
+
+
+@pytest.mark.parametrize(
+    "value, valid",
+    [
+        ("wazuh.example", True),
+        ("192.0.2.1", True),
+        ("2001:db8::1", True),
+        ("[2001:db8::1]", True),
+        ("https://wazuh.example", False),
+        ("wazuh.example/api", False),
+        (" wazuh.example", False),
+        ("wazuh.example\n", False),
+        ("", False),
+    ],
+)
+def test_address_form_refuses_what_cannot_work(value, valid):
+    form = special_agent.rule_spec_wazuh.parameter_form().elements["address"].parameter_form
+    assert accepts(form, value) == valid
+
+
+def test_forms_refuse_empty_names():
+    user = special_agent.rule_spec_wazuh.parameter_form().elements["username"].parameter_form
+    processes = RULES["wazuh_manager"].parameter_form().elements["required_processes"]
+    for form in (user, processes.parameter_form.element_template):
+        assert accepts(form, "wazuh-db") and not accepts(form, "")
 
 
 def test_package_lists_all_files():
@@ -127,3 +189,8 @@ def test_package_lists_all_files():
     }
     assert listed == existing
     assert manifest["version.min_required"] == "2.5.0"
+
+
+def test_agent_has_the_version_of_the_package(agent):
+    package = (PLUGIN.parent.parent / "package").read_text()
+    assert f"'version': '{agent.VERSION}'" in package

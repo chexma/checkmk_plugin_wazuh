@@ -1,7 +1,7 @@
 """Special agent: recorded answers of Wazuh 4.14.12 and 5.0.0 to sections."""
 
 import pytest
-from conftest import load_fixture
+from conftest import INDEXER_OPTIONS, load_fixture
 
 COMMON = {"api", "manager", "daemon_stats", "logs", "cluster", "agents", "agents_outdated"}
 
@@ -340,3 +340,189 @@ def test_timeout_stops_the_queries_per_agent(agent, run_agent):
     assert not [p for p in run_agent.requests if p.startswith("/sca/") and p != "/sca/001"]
     assert ("web-2-example", "wazuh_agent") in sections
     assert "no more details" in sections["", "wazuh_api"]["errors"][0]["error"]
+
+
+@pytest.mark.parametrize("major", [4, 5])
+@pytest.mark.parametrize("change", [{"os": "x"}, {"os": -5}])
+def test_unexpected_agent_does_not_move_sections_to_its_host(run_agent, major, change):
+    """An error inside a piggyback block left it open: 'Wazuh API' went to the agent's host."""
+    answer = load_fixture(major, "agents")
+    answer["data"]["affected_items"][-1].update(change)
+    sections = run_agent(
+        major, "--piggyback-agents", "--piggyback-all-agents", overrides={"/agents": answer}
+    )
+    assert ("", "wazuh_api") in sections
+    assert sections["", "wazuh_api"]["errors"][0]["endpoint"] == "/agents"
+    assert ("web-1-example", "wazuh_agent") in sections
+
+
+@pytest.mark.parametrize("path", ["/sca/001", "/syscheck/001/last_scan"])
+@pytest.mark.parametrize("items", ["x", ["x"], [None]])
+def test_unexpected_details_are_reported(run_agent, path, items):
+    options = ("--piggyback-all-agents", "--piggyback-sca", "--piggyback-syscheck")
+    sections = run_agent(4, *options, overrides={path: {"data": {"affected_items": items}}})
+    assert len(sections["", "wazuh_api"]["errors"]) == 1
+    assert names(sections, "web-2-example") == {"agent", "sca", "syscheck"}
+
+
+def test_agent_listed_twice_while_paging_is_written_once(run_agent):
+    answer = load_fixture(5, "agents")
+    items = answer["data"]["affected_items"]
+    items.append(items[0])
+    answer["data"]["total_affected_items"] = len(items)
+    run_agent(5, "--piggyback-all-agents", overrides={"/agents": answer})
+    assert run_agent.stdout.count("<<<wazuh_agent:") == len(items) - 1
+
+
+@pytest.mark.parametrize("major, path", [(5, "/cluster/local/info"), (4, "/manager/info")])
+def test_unexpected_info_is_reported(run_agent, major, path):
+    sections = run_agent(major, overrides={path: {"data": {"affected_items": ["x"]}}})
+    assert sections["", "wazuh_api"]["errors"][0]["endpoint"] == path
+
+
+def test_unexpected_root_answer_stops_with_message(run_agent):
+    assert run_agent(4, overrides={"/": {"data": ["x"]}}) == {}
+    assert run_agent.code == 1 and "unexpected answer" in run_agent.stderr
+
+
+WITH_INDEXER = ("--piggyback-all-agents", *INDEXER_OPTIONS)
+VULNERABILITIES = "wazuh-states-vulnerabilities*"
+
+
+def feed(ready, enabled=True):
+    """Overrides for 5.0: state of the vulnerability detection."""
+    status = load_fixture(5, "master_status")
+    detector = status["data"]["affected_items"][0]["wazuh-manager-modulesd"]["modules"]
+    detector["vulnerability-detector"].update(available=ready, enabled=enabled)
+    return {"/cluster/wazuh5-master/status": status}
+
+
+def detection_4x(enabled):
+    config = load_fixture(4, "manager_configuration")
+    config["data"]["affected_items"][0]["vulnerability-detection"]["enabled"] = enabled
+    return {"/manager/configuration": config}
+
+
+SWITCHED_ON = {4: detection_4x("yes"), 5: feed(True)}
+
+
+def test_without_indexer_nothing_else_is_queried(run_agent):
+    for major in (4, 5):
+        run_agent(major, "--piggyback-all-agents")
+        assert run_agent.searches == []
+        assert "/manager/configuration" not in run_agent.requests
+
+
+@pytest.mark.parametrize("major", [4, 5])
+def test_indexer_sections(run_agent, major):
+    sections = run_agent(major, *WITH_INDEXER, overrides=SWITCHED_ON[major])
+    assert sections["", "wazuh_api"]["errors"] == []
+    expected = {"agent", "vulnerabilities", "alerts"} | ({"sca"} if major == 5 else set())
+    assert names(sections, "web-1-example") == expected
+    # Disconnected: the last known state is still open. It never sent data: nothing
+    assert {"agent", "vulnerabilities", "alerts"} <= names(sections, "web-3-example")
+    assert names(sections, "never-1") == {"agent"}
+
+    data = sections["web-1-example", "wazuh_vulnerabilities"]
+    assert data["scanned"] is True
+    assert data["counts"] == (
+        {"critical": 3, "high": 119, "medium": 262, "low": 65}
+        if major == 4
+        else {"critical": 3, "high": 162, "medium": 349, "low": 85}
+    )
+    assert 1.7e9 < data["oldest_critical"] < 1.9e9  # seconds, not milliseconds
+    assert ["httpd-core", 15] in data["packages"]
+    excluded = run_agent.searches[0][1]["must_not"]
+    assert excluded == [{"term": {"vulnerability.under_evaluation": True}}]
+
+    alerts = sections["web-1-example" if major == 4 else "web-2-example", "wazuh_alerts"]
+    assert (alerts["critical"], alerts["high"]) == ((1, 2) if major == 4 else (1, 1))
+    assert len(alerts["rules"]) == (3 if major == 4 else 2)
+
+
+def test_vulnerabilities_without_a_known_severity(run_agent):
+    answer = load_fixture(4, "wazuh-states-vulnerabilities")
+    (agent_bucket,) = answer["aggregations"]["agents"]["buckets"]
+    for severity in agent_bucket["severity"]["buckets"]:
+        severity["key"] = {"Critical": "-", "High": "None"}.get(severity["key"], severity["key"])
+    sections = run_agent(
+        4, *WITH_INDEXER, overrides={**detection_4x("yes"), VULNERABILITIES: answer}
+    )
+    data = sections["web-1-example", "wazuh_vulnerabilities"]
+    assert data["counts"] == {"unrated": 122, "medium": 262, "low": 65}
+    assert data["oldest_critical"] is None
+
+
+def test_sca_of_5x_has_the_format_of_4x(run_agent):
+    (policy,) = run_agent(5, *WITH_INDEXER)["web-1-example", "wazuh_sca"]["policies"]
+    assert policy["policy_id"] == "cis_amazon_linux_2023"
+    assert policy["name"].startswith("CIS Amazon Linux 2023")
+    assert [policy[k] for k in ("pass", "fail", "invalid", "total_checks")] == [51, 39, 92, 182]
+    assert policy["score"] == 56
+    (old,) = run_agent(4, "--piggyback-all-agents", "--piggyback-sca")[
+        "web-1-example", "wazuh_sca"
+    ]["policies"]
+    assert set(policy) <= set(old)
+
+
+@pytest.mark.parametrize("ready", [True, False])
+def test_no_vulnerabilities_is_told_apart_from_not_scanned(run_agent, ready):
+    sections = run_agent(5, *WITH_INDEXER, overrides=feed(ready))
+    assert sections["web-1-example", "wazuh_vulnerabilities"]["scanned"] is True
+    data = sections["web-2-example", "wazuh_vulnerabilities"]
+    assert (data["scanned"], data["counts"]) == (ready, {})  # has a package list
+
+
+@pytest.mark.parametrize(
+    "major, overrides", [(4, detection_4x("no")), (5, feed(False, enabled=False))]
+)
+def test_detection_switched_off_is_reported(run_agent, major, overrides):
+    sections = run_agent(major, *WITH_INDEXER, overrides=overrides)
+    assert "vulnerabilities" not in names(sections, "web-1-example")
+    assert "alerts" in names(sections, "web-1-example")
+    (error,) = sections["", "wazuh_api"]["errors"]
+    assert "switched off" in error["error"]
+
+
+@pytest.mark.parametrize("major", [4, 5])
+def test_unreachable_indexer_keeps_the_data_of_the_api(agent, run_agent, major):
+    failure = agent.WazuhError("HTTP 403: no permissions")
+    index = "wazuh-findings-v5-*" if major == 5 else "wazuh-alerts-4.x-*"
+    sections = run_agent(
+        major,
+        *WITH_INDEXER,
+        overrides={**SWITCHED_ON[major], VULNERABILITIES: failure, index: failure},
+    )
+    found = names(sections, "web-1-example")
+    assert "agent" in found and not found & {"vulnerabilities", "alerts"}
+    assert {e["endpoint"] for e in sections["", "wazuh_api"]["errors"]} == {
+        "indexer, vulnerabilities",
+        "indexer, alerts",
+    }
+
+
+def test_unexpected_answer_of_the_indexer_is_reported(run_agent):
+    sections = run_agent(
+        5, *WITH_INDEXER, overrides={**feed(True), VULNERABILITIES: {"aggregations": {}}}
+    )
+    (error,) = sections["", "wazuh_api"]["errors"]
+    assert "unexpected answer" in error["error"]
+
+
+def test_many_agents_are_queried_in_pages(agent, monkeypatch):
+    calls = []
+
+    class Client:
+        def search(self, _index, query, aggs):
+            calls.append((query["filter"][0]["terms"]["agent.name"], aggs))
+            return {"agents": {"buckets": []}}
+
+    result = agent.IndexerQueries(Client(), 4).alerts([f"a{i}" for i in range(1201)])
+    assert [len(names_) for names_, _aggs in calls] == [500, 500, 201]
+    assert len(result) == 1201
+
+
+def test_group_configuration_status(run_agent):
+    assert run_agent(4, "--piggyback-all-agents")["web-1-example", "wazuh_agent"][
+        "group_config_status"
+    ] in ("synced", "not synced")

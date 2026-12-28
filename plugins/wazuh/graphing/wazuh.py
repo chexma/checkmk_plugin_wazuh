@@ -370,6 +370,68 @@ graph_wazuh_sca = Graph(
     minimal_range=MinimalRange(0, 50),
 )
 
+# Vulnerabilities and alerts of a host
+
+metric_wazuh_vulnerabilities_critical = Metric(
+    name="wazuh_vulnerabilities_critical",
+    title=Title("Vulnerabilities, critical"),
+    unit=UNIT_COUNT,
+    color=Color.DARK_RED,
+)
+metric_wazuh_vulnerabilities_high = Metric(
+    name="wazuh_vulnerabilities_high",
+    title=Title("Vulnerabilities, high"),
+    unit=UNIT_COUNT,
+    color=Color.RED,
+)
+metric_wazuh_vulnerabilities_medium = Metric(
+    name="wazuh_vulnerabilities_medium",
+    title=Title("Vulnerabilities, medium"),
+    unit=UNIT_COUNT,
+    color=Color.ORANGE,
+)
+metric_wazuh_vulnerabilities_low = Metric(
+    name="wazuh_vulnerabilities_low",
+    title=Title("Vulnerabilities, low"),
+    unit=UNIT_COUNT,
+    color=Color.YELLOW,
+)
+metric_wazuh_vulnerabilities_oldest_critical = Metric(
+    name="wazuh_vulnerabilities_oldest_critical",
+    title=Title("Age of the oldest critical vulnerability"),
+    unit=UNIT_TIME,
+    color=Color.PURPLE,
+)
+metric_wazuh_alerts_critical = Metric(
+    name="wazuh_alerts_critical",
+    title=Title("Alerts per hour, critical"),
+    unit=UNIT_COUNT,
+    color=Color.DARK_RED,
+)
+metric_wazuh_alerts_high = Metric(
+    name="wazuh_alerts_high",
+    title=Title("Alerts per hour, high"),
+    unit=UNIT_COUNT,
+    color=Color.RED,
+)
+graph_wazuh_vulnerabilities = Graph(
+    name="wazuh_vulnerabilities",
+    title=Title("Wazuh open vulnerabilities"),
+    compound_lines=[
+        "wazuh_vulnerabilities_critical",
+        "wazuh_vulnerabilities_high",
+        "wazuh_vulnerabilities_medium",
+        "wazuh_vulnerabilities_low",
+    ],
+    minimal_range=MinimalRange(0, 10),
+)
+graph_wazuh_alerts = Graph(
+    name="wazuh_alerts",
+    title=Title("Wazuh severe alerts"),
+    compound_lines=["wazuh_alerts_critical", "wazuh_alerts_high"],
+    minimal_range=MinimalRange(0, 10),
+)
+
 # Perfometers
 
 perfometer_wazuh_agents = Perfometer(
@@ -401,4 +463,14 @@ perfometer_wazuh_tls = Perfometer(
     name="wazuh_tls",
     focus_range=FocusRange(Closed(0), Open(365 * 86400)),
     segments=["wazuh_tls_remaining_validity"],
+)
+perfometer_wazuh_vulnerabilities = Perfometer(
+    name="wazuh_vulnerabilities",
+    focus_range=FocusRange(Closed(0), Open(50)),
+    segments=["wazuh_vulnerabilities_critical", "wazuh_vulnerabilities_high"],
+)
+perfometer_wazuh_alerts = Perfometer(
+    name="wazuh_alerts",
+    focus_range=FocusRange(Closed(0), Open(20)),
+    segments=["wazuh_alerts_critical", "wazuh_alerts_high"],
 )

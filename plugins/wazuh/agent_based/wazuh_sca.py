@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (C) 2024 CheckMK GmbH - License: GNU General Public License v2
-"""Check plugin: Security Configuration Assessment of an agent (piggyback, 4.x)"""
+"""Check plugin: Security Configuration Assessment of an agent (piggyback)"""
 
 from collections.abc import Mapping
 from typing import Any
@@ -30,13 +30,16 @@ def check_wazuh_sca(item: str, params: Mapping[str, Any], section: Section) -> C
     if policy is None:
         return
 
-    yield from check_levels(
-        policy["score"],
-        levels_lower=params.get("score_levels"),
-        metric_name="wazuh_sca_score",
-        label="Score",
-        render_func=render.percent,
-    )
+    if policy["pass"] + policy["fail"]:
+        yield from check_levels(
+            policy["score"],
+            levels_lower=params.get("score_levels"),
+            metric_name="wazuh_sca_score",
+            label="Score",
+            render_func=render.percent,
+        )
+    else:  # the score is 0 then, but says nothing
+        yield Result(state=State.OK, summary="No check was applicable")
     yield from check_levels(
         policy["fail"],
         levels_upper=params.get("failed_levels"),

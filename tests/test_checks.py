@@ -8,6 +8,7 @@ from cmk_addons.plugins.wazuh.agent_based import (
     wazuh_agent,
     wazuh_agents,
     wazuh_agents_outdated,
+    wazuh_alerts,
     wazuh_api,
     wazuh_cluster,
     wazuh_daemon_stats,
@@ -19,6 +20,7 @@ from cmk_addons.plugins.wazuh.agent_based import (
     wazuh_syscheck,
     wazuh_tasks,
     wazuh_tls,
+    wazuh_vulnerabilities,
 )
 
 PIGGYBACK = ("--piggyback-all-agents", "--piggyback-sca", "--piggyback-syscheck")
@@ -59,11 +61,12 @@ def section(run_agent):
 
 
 @pytest.mark.parametrize("module", [wazuh_agent, wazuh_api, wazuh_daemon_stats, wazuh_tls])
-def test_parse_empty_or_broken(module):
+def test_parse(module):
     name = module.__name__.rsplit(".", 1)[1]
     parse = getattr(module, f"agent_section_{name}").parse_function
     assert parse([]) is None
-    assert parse([["{broken"]]) is None
+    with pytest.raises(ValueError):  # a bug of the agent must not stay unnoticed
+        parse([["{broken"]])
 
 
 # ---------------------------------------------------------------- Wazuh API
@@ -466,7 +469,8 @@ def test_agent_active(section, monkeypatch, major):
     assert worst(out) is State.OK
     assert ("Manager:" in text(out)) == (major == 4)
     labels = {label.name for label in wazuh_agent.host_label_wazuh_agent(data)}
-    assert {"cmk/wazuh_agent", "cmk/os_name", "wazuh/group/default"} <= labels
+    assert {"wazuh/agent", "wazuh/os_name", "wazuh/group/default"} <= labels
+    assert not any(label.startswith("cmk/") for label in labels)  # reserved for Checkmk
 
 
 @pytest.mark.parametrize("setting, expected", [("warn", State.WARN), ("crit", State.CRIT)])
@@ -499,6 +503,80 @@ def test_sca(section):
     assert metrics(out)["wazuh_sca_score"] == 51
     assert summary(out).count("51") == 1
     assert list(wazuh_sca.check_wazuh_sca("gone", params, data)) == []
+
+
+def test_sca_without_an_applicable_check():
+    policy = {"policy_id": "p", "name": "P", "pass": 0, "fail": 0, "invalid": 7}
+    data = {"policies": [{**policy, "total_checks": 7, "score": 0}]}
+    params = wazuh_sca.check_plugin_wazuh_sca.check_default_parameters
+    out = list(wazuh_sca.check_wazuh_sca("p", params, data))
+    assert worst(out) is State.OK
+    assert "wazuh_sca_score" not in metrics(out)
+
+
+@pytest.mark.parametrize(
+    "status, sync, params, expected",
+    [
+        ("active", "synced", {}, 0),
+        ("active", "not synced", {}, 1),
+        ("active", "not synced", {"state_not_synced": 0}, 0),
+        ("active", "", {}, None),  # 5.0 does not report it
+        ("disconnected", "not synced", {}, None),  # cannot fetch it
+    ],
+)
+def test_agent_group_configuration(section, status, sync, params, expected):
+    data = {**section(4, "agent", "web-1-example"), "status": status, "group_config_status": sync}
+    out = results(wazuh_agent.check_wazuh_agent(params, data))
+    states = [r.state for r in out if "not synchronized" in r.summary]
+    assert states == ([State(expected)] if sync == "not synced" and expected is not None else [])
+
+
+def vulnerabilities(params=None, **data):
+    section = {"scanned": True, "counts": {}, "oldest_critical": None, "packages": [], **data}
+    plugin = wazuh_vulnerabilities.check_plugin_wazuh_vulnerabilities
+    params = {**plugin.check_default_parameters, **(params or {})}
+    return list(wazuh_vulnerabilities.check_wazuh_vulnerabilities(params, section))
+
+
+@pytest.mark.parametrize("days, expected", [(29, 0), (31, 1), (91, 2), (-1, 0)])
+def test_vulnerabilities_age_alerts(monkeypatch, days, expected):
+    monkeypatch.setattr(wazuh_vulnerabilities.time, "time", lambda: NOW)
+    counts = {"critical": 2, "high": 90, "low": 1, "unrated": 3}
+    out = vulnerabilities(
+        counts=counts, oldest_critical=NOW - days * DAY, packages=[["openssl", 3]]
+    )
+    assert worst(out) is State(expected)
+    assert metrics(out)["wazuh_vulnerabilities_high"] == 90
+    assert metrics(out)["wazuh_vulnerabilities_medium"] == 0
+    assert "openssl (3)" in text(out) and "Without severity: 3" in text(out)
+    assert "openssl" not in summary(out)
+
+
+def test_vulnerabilities_none_and_not_scanned():
+    out = vulnerabilities()
+    assert worst(out) is State.OK
+    assert metrics(out)["wazuh_vulnerabilities_critical"] == 0
+    assert "wazuh_vulnerabilities_oldest_critical" not in metrics(out)
+    assert worst(vulnerabilities(scanned=False)) is State.UNKNOWN
+    discover = wazuh_vulnerabilities.discover_wazuh_vulnerabilities
+    assert [len(list(discover({"scanned": s}))) for s in (True, False)] == [1, 0]
+
+
+def test_vulnerabilities_levels_for_numbers():
+    levels = {"levels_critical": ("fixed", (1, 10)), "levels_high": ("fixed", (10, 50))}
+    assert worst(vulnerabilities(levels, counts={"critical": 1})) is State.WARN
+    assert worst(vulnerabilities(levels, counts={"high": 50})) is State.CRIT
+
+
+@pytest.mark.parametrize("critical, high, expected", [(0, 99, 0), (1, 0, 1), (5, 0, 2)])
+def test_alerts(critical, high, expected):
+    data = {"critical": critical, "high": high, "rules": [["Rootkit found", 7]]}
+    plugin = wazuh_alerts.check_plugin_wazuh_alerts
+    assert len(list(wazuh_alerts.discover_wazuh_alerts(data))) == 1
+    out = list(wazuh_alerts.check_wazuh_alerts(plugin.check_default_parameters, data))
+    assert worst(out) is State(expected)
+    assert metrics(out) == {"wazuh_alerts_critical": critical, "wazuh_alerts_high": high}
+    assert "7x Rootkit found" in text(out)
 
 
 @pytest.mark.parametrize("age, expected", [(3600, 0), (100000, 1), (200000, 2), (-60, 0)])

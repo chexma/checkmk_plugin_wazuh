@@ -2,6 +2,9 @@
 # Copyright (C) 2024 CheckMK GmbH - License: GNU General Public License v2
 """Checkmk special agent for Wazuh 4.14 and 5.0 (server API, port 55000).
 
+Vulnerabilities and alerts are not in the server API. They come from the Wazuh
+indexer (port 9200), if it is configured.
+
 The two major versions differ in their endpoints and field names. This agent
 hides that: it writes the same sections for both, so that the checks, their
 services and their rules survive an upgrade of Wazuh.
@@ -11,20 +14,44 @@ import argparse
 import json
 import re
 import sys
+import time
 from collections.abc import Callable, Iterator
 from typing import Any
 from urllib.parse import quote
 
 import requests
 import urllib3
-from cmk.password_store.v1_unstable import parser_add_secret_option, resolve_secret_option
+from requests.auth import AuthBase, HTTPBasicAuth
 
+try:  # Checkmk 3.0, the *_unstable names are removed in 3.1
+    from cmk.password_store.v1 import Secret, parser_add_secret_option, resolve_secret_option
+    from cmk.server_side_programs.v1 import report_agent_crashes
+except ImportError:  # Checkmk 2.5
+    from cmk.password_store.v1_unstable import (
+        Secret,
+        parser_add_secret_option,
+        resolve_secret_option,
+    )
+    from cmk.server_side_programs.v1_unstable import report_agent_crashes
+
+VERSION = "1.1.0"  # of the package, for crash reports
 SUPPORTED_MAJOR_VERSIONS = (4, 5)
 PAGE_SIZE = 500
+INDEXER_DATA = ("vulnerabilities", "alerts", "sca")
+INDEXER_PAUSES = (1, 2)  # seconds before a query is repeated
+# Checkmk stops an agent after 60 seconds and then has no data at all. An API
+# that hangs must not use that up with one full timeout per query.
+TIMEOUT_AFTER_TIMEOUT = 5
+MAX_TIMEOUTS = 2
+MAX_RUNTIME = 50  # seconds for all requests; many slow answers add up as well
 
 
 class WazuhError(Exception):
     """A request failed; the message is meant for the user."""
+
+
+class LoginRefused(WazuhError):
+    """Wrong user name or password."""
 
 
 class RateLimited(WazuhError):
@@ -35,17 +62,47 @@ class NoAnswer(WazuhError):
     """The API did not answer in time."""
 
 
+class Timeouts:
+    """Timeouts and remaining time of one run; all clients share the time limit of Checkmk."""
+
+    def __init__(self) -> None:
+        self.count = 0
+        self._end = time.monotonic() + MAX_RUNTIME
+
+    def remaining(self) -> float:
+        return self._end - time.monotonic()
+
+
+# Crash reports contain the local variables: secrets stay inside of objects
+class BearerAuth(AuthBase):
+    def __init__(self, token: Secret[str]) -> None:
+        self._token = token
+
+    def __call__(self, r: requests.PreparedRequest) -> requests.PreparedRequest:
+        r.headers["Authorization"] = f"Bearer {self._token.reveal()}"
+        return r
+
+
 class WazuhClient:
     """Minimal client for the Wazuh server API (JWT authentication)."""
 
     def __init__(
-        self, address: str, port: int, username: str, password: str, verify: bool, timeout: int
+        self,
+        address: str,
+        port: int,
+        username: str,
+        password: Secret[str],
+        verify: bool,
+        timeout: int,
+        timeouts: Timeouts | None = None,
     ) -> None:
         host = f"[{address}]" if ":" in address and not address.startswith("[") else address
         self.base_url = f"https://{host}:{port}"
-        self._auth = (username, password)
+        self._auth = HTTPBasicAuth(username, password.reveal())
+        self._token: BearerAuth | None = None
+        self._refused = False
         self._timeout = timeout
-        self._logged_in = False
+        self._timeouts = timeouts or Timeouts()
         self.partial_errors: list[dict[str, str]] = []
         self._verify = verify
         self.session = requests.Session()
@@ -53,20 +110,30 @@ class WazuhClient:
             urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
     def _send(self, method: str, path: str, **kwargs: Any) -> requests.Response:
+        if (count := self._timeouts.count) >= MAX_TIMEOUTS:
+            raise NoAnswer(f"not queried after {count} timeouts")
+        if (remaining := self._timeouts.remaining()) <= 0:
+            raise NoAnswer(f"not queried, the time limit of {MAX_RUNTIME}s is used up")
+        timeout = min(self._timeout, remaining, TIMEOUT_AFTER_TIMEOUT if count else self._timeout)
         try:
             # Not Session.verify: REQUESTS_CA_BUNDLE, set in every site, overrides it
             return self.session.request(
                 method,
                 f"{self.base_url}{path}",
-                timeout=self._timeout,
+                timeout=timeout,
                 verify=self._verify,
                 **kwargs,
             )
         except requests.exceptions.SSLError as exc:
             raise WazuhError(f"TLS error for {self.base_url}: {exc}") from exc
         except requests.exceptions.Timeout as exc:
-            raise NoAnswer(f"Timeout after {self._timeout}s: {self.base_url}{path}") from exc
-        except requests.exceptions.RequestException as exc:
+            self._timeouts.count += 1
+            raise NoAnswer(f"Timeout after {timeout:.0f}s: {self.base_url}{path}") from exc
+        except UnicodeEncodeError as exc:  # its text shows a part of the password
+            raise WazuhError(
+                "user name or password contain characters that the server cannot read"
+            ) from exc
+        except (requests.exceptions.RequestException, ValueError) as exc:  # ValueError: bad address
             raise WazuhError(f"Cannot connect to {self.base_url}: {exc}") from exc
 
     @staticmethod
@@ -79,40 +146,54 @@ class WazuhClient:
         if response.status_code == 429:
             raise RateLimited("HTTP 429: request limit of the Wazuh API reached")
         if not response.ok:
-            detail = body.get("detail") or body.get("title") or response.reason or "no details"
-            raise WazuhError(f"HTTP {response.status_code}: {detail}")
+            error = body.get("error")  # an object only in answers of the indexer
+            reason = str(error.get("reason") or "")[:200] if isinstance(error, dict) else ""
+            detail = (
+                body.get("detail") or body.get("title") or reason or response.reason or "no details"
+            )
+            error_type = LoginRefused if response.status_code == 401 else WazuhError
+            raise error_type(f"HTTP {response.status_code}: {detail}")
         if not body:
-            raise WazuhError("the answer is not a JSON object, is this the Wazuh API?")
+            raise WazuhError("the answer is not a JSON object, are address and port correct?")
         return body
 
     def login(self) -> None:
-        self.session.headers.pop("Authorization", None)
+        if self._refused:  # trying again with the same password may lock the user
+            raise LoginRefused("not queried, the API refused the login")
         try:
             body = self._json(
                 self._send("POST", "/security/user/authenticate", auth=self._auth),
             )
         except WazuhError as exc:
+            self._refused = isinstance(exc, LoginRefused)
             raise type(exc)(f"Login failed: {exc}") from exc
-        token = (body.get("data") or {}).get("token")
+        data = body.get("data")
+        token = data.get("token") if isinstance(data, dict) else None
         if not token:
             raise WazuhError("Login failed: the API sent no token")
-        self.session.headers["Authorization"] = f"Bearer {token}"
-        self._logged_in = True
+        self._token = BearerAuth(Secret(token))
 
     def get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-        if not self._logged_in:
+        if not self._token:
             self.login()
-        response = self._send("GET", path, params=params)
+        response = self._send("GET", path, params=params, auth=self._token)
         if response.status_code == 401:  # token expired
             self.login()
-            response = self._send("GET", path, params=params)
+            response = self._send("GET", path, params=params, auth=self._token)
         return self._json(response)
 
     def data(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         """The 'data' object. Raises if the API reports only failed items."""
         data = self.get(path, params).get("data") or {}
+        if not isinstance(data, dict):
+            raise WazuhError("unexpected answer: 'data' is not an object")
+        for key in ("affected_items", "failed_items"):
+            items = data.get(key) or []
+            if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+                raise WazuhError(f"unexpected answer: '{key}' is not a list of objects")
         if failed := data.get("failed_items") or []:
-            message = str((failed[0].get("error") or {}).get("message", "unknown error"))
+            error = failed[0].get("error")
+            message = str(error.get("message") if isinstance(error, dict) else error)
             if not data.get("affected_items"):
                 raise WazuhError(message)
             ids = ", ".join(str(i) for item in failed for i in item.get("id") or [])
@@ -141,9 +222,46 @@ class WazuhClient:
                 return result
 
 
+class IndexerClient(WazuhClient):
+    """Client for the Wazuh indexer (OpenSearch), only for aggregations."""
+
+    def search(self, index: str, query: dict[str, Any], aggs: dict[str, Any]) -> dict[str, Any]:
+        def send() -> requests.Response:
+            return self._send(
+                "POST",
+                f"/{index}/_search",
+                auth=self._auth,
+                params={"ignore_unavailable": "true", "allow_no_indices": "true"},
+                json={"size": 0, "query": {"bool": query}, "aggs": aggs},
+            )
+
+        if self._refused:
+            raise LoginRefused("not queried, the indexer refused the login")
+        response = send()
+        self._refused = response.status_code == 401
+        # OpenSearch refuses queries while it is short of memory, mostly for milliseconds
+        for pause in INDEXER_PAUSES:
+            if response.status_code != 429:
+                break
+            time.sleep(pause)
+            response = send()
+        if response.status_code == 429:
+            raise WazuhError("HTTP 429: the indexer is overloaded or short of memory")
+        body = self._json(response)
+        shards = body.get("_shards") or {}
+        if not shards.get("total"):
+            raise WazuhError("this index does not exist")
+        if shards.get("failed") or body.get("timed_out"):
+            raise WazuhError("incomplete answer, a part of the data could not be searched")
+        return body.get("aggregations") or {}
+
+
 # ---------------------------------------------------------------------------
 # Normalisation: Wazuh 4.14 and 5.0 answers -> one format
 # ---------------------------------------------------------------------------
+
+
+SEVERITIES = ("critical", "high", "medium", "low")
 
 
 def parse_major(api_version: str) -> int:
@@ -324,7 +442,7 @@ def daemon_stats(items: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 def cluster_node(item: dict[str, Any]) -> dict[str, Any]:
     info, status = item.get("info") or {}, item.get("status") or {}
     node = {key: info.get(key) for key in ("name", "type", "version", "ip")}
-    if "n_active_agents" in info:  # not in 5.0
+    if info.get("n_active_agents") is not None:  # not in 5.0
         node["n_active_agents"] = info["n_active_agents"]
     node["sync_integrity_free"] = status.get("sync_integrity_free", True)
     return node
@@ -337,6 +455,160 @@ def logs_summary(items: list[dict[str, dict[str, int]]]) -> dict[str, Any]:
         "totals": {lv: sum(stats.get(lv, 0) for stats in components.values()) for lv in levels},
         "components": components,
     }
+
+
+def _buckets(aggregation: dict[str, Any], name: str) -> dict[str, dict[str, Any]]:
+    return {str(b["key"]): b for b in aggregation[name]["buckets"]}
+
+
+class IndexerQueries:
+    """The data of many agents, each kind with one query per PAGE_SIZE agents.
+
+    Agents are matched by name: it is unique in a cluster, while several clusters
+    in one indexer use the same IDs.
+    """
+
+    def __init__(self, client: IndexerClient, major: int) -> None:
+        self.client = client
+        self.major = major
+        self.agent = "wazuh.agent.name" if major >= 5 else "agent.name"
+
+    def _by_agent(
+        self, index: str, names: list[str], aggs: dict[str, Any], **query: Any
+    ) -> dict[str, dict[str, Any]]:
+        result: dict[str, dict[str, Any]] = {}
+        for start in range(0, len(names), PAGE_SIZE):
+            page = names[start : start + PAGE_SIZE]
+            agents: dict[str, Any] = {"terms": {"field": self.agent, "size": PAGE_SIZE}}
+            if aggs:
+                agents["aggs"] = aggs
+            filters = [{"terms": {self.agent: page}}, *query.get("filters", ())]
+            answer = self.client.search(
+                index,
+                {"filter": filters, "must_not": query.get("must_not", [])},
+                {"agents": agents},
+            )
+            result.update(_buckets(answer, "agents"))
+        return result
+
+    def vulnerabilities(self, names: list[str], feed_ready: bool) -> dict[str, dict[str, Any]]:
+        """Open vulnerabilities. 'scanned' tells no vulnerabilities from no data."""
+        found = self._by_agent(
+            "wazuh-states-vulnerabilities*",
+            names,
+            {
+                "severity": {
+                    "terms": {"field": "vulnerability.severity", "missing": "-", "size": 20},
+                    "aggs": {"oldest": {"min": {"field": "vulnerability.detected_at"}}},
+                },
+                "severe": {
+                    "filter": {"terms": {"vulnerability.severity": ["Critical", "High"]}},
+                    "aggs": {"packages": {"terms": {"field": "package.name", "size": 5}}},
+                },
+            },
+            must_not=[{"term": {"vulnerability.under_evaluation": True}}],
+        )
+        others = [name for name in names if name not in found]
+        inventoried = (
+            self._by_agent("wazuh-states-inventory-packages*", others, {})
+            if others and feed_ready
+            else {}
+        )
+        return {
+            name: (
+                self._vulnerabilities(found[name])
+                if name in found
+                else {"scanned": name in inventoried, "counts": {}, "packages": []}
+            )
+            for name in names
+        }
+
+    @staticmethod
+    def _vulnerabilities(bucket: dict[str, Any]) -> dict[str, Any]:
+        counts: dict[str, int] = {}
+        oldest = None
+        for key, severity in _buckets(bucket, "severity").items():
+            name = key.lower() if key.lower() in SEVERITIES else "unrated"
+            counts[name] = counts.get(name, 0) + severity["doc_count"]
+            if name == "critical":
+                oldest = severity["oldest"]["value"]
+        packages = _buckets(bucket["severe"], "packages")
+        return {
+            "scanned": True,
+            "counts": counts,
+            "oldest_critical": oldest / 1000.0 if oldest is not None else None,
+            "packages": [[name, b["doc_count"]] for name, b in packages.items()],
+        }
+
+    def alerts(self, names: list[str]) -> dict[str, dict[str, Any]]:
+        """High and critical alerts of the last hour."""
+        if self.major >= 5:
+            index, time, title = "wazuh-findings-v5-*", "@timestamp", "wazuh.rule.title"
+            critical: dict[str, Any] = {"term": {"wazuh.rule.level": "critical"}}
+            severe: dict[str, Any] = {"terms": {"wazuh.rule.level": ["high", "critical"]}}
+        else:
+            index, time, title = "wazuh-alerts-4.x-*", "timestamp", "rule.description"
+            critical = {"range": {"rule.level": {"gte": 15}}}
+            severe = {"range": {"rule.level": {"gte": 12}}}
+        found = self._by_agent(
+            index,
+            names,
+            {"critical": {"filter": critical}, "rules": {"terms": {"field": title, "size": 5}}},
+            filters=[severe, {"range": {time: {"gte": "now-1h"}}}],
+        )
+        result = {}
+        for name in names:
+            bucket = found.get(name)
+            number = bucket["critical"]["doc_count"] if bucket else 0
+            result[name] = {
+                "critical": number,
+                "high": bucket["doc_count"] - number if bucket else 0,
+                "rules": (
+                    [[t, b["doc_count"]] for t, b in _buckets(bucket, "rules").items()]
+                    if bucket
+                    else []
+                ),
+            }
+        return result
+
+    def sca(self, names: list[str]) -> dict[str, dict[str, Any]]:
+        """SCA results of 5.0 in the format of the server API of 4.x."""
+        found = self._by_agent(
+            "wazuh-states-sca*",
+            names,
+            {
+                "policies": {
+                    "terms": {"field": "policy.id", "size": 50},
+                    "aggs": {
+                        "name": {"terms": {"field": "policy.name", "size": 1}},
+                        "results": {"terms": {"field": "check.result", "size": 20}},
+                    },
+                }
+            },
+        )
+        return {
+            name: {
+                "policies": [
+                    self._policy(policy_id, policy)
+                    for policy_id, policy in _buckets(bucket, "policies").items()
+                ]
+            }
+            for name, bucket in found.items()
+        }
+
+    @staticmethod
+    def _policy(policy_id: str, bucket: dict[str, Any]) -> dict[str, Any]:
+        results = {k.lower(): b["doc_count"] for k, b in _buckets(bucket, "results").items()}
+        passed, failed = results.get("passed", 0), results.get("failed", 0)
+        return {
+            "policy_id": policy_id,
+            "name": next(iter(_buckets(bucket, "name")), ""),
+            "pass": passed,
+            "fail": failed,
+            "invalid": bucket["doc_count"] - passed - failed,
+            "total_checks": bucket["doc_count"],
+            "score": 100 * passed // (passed + failed) if passed + failed else 0,
+        }
 
 
 def sanitize_hostname(name: str) -> str:
@@ -373,8 +645,12 @@ def write_section(name: str, data: Any) -> None:
 class Collector:
     """Fetches and writes all sections. A failed endpoint does not stop the others."""
 
-    def __init__(self, client: WazuhClient, args: argparse.Namespace) -> None:
+    def __init__(
+        self, client: WazuhClient, args: argparse.Namespace, indexer: IndexerClient | None = None
+    ) -> None:
         self.client = client
+        self.indexer = indexer
+        self.status: dict[str, Any] = {}
         self.args = args
         self.errors: list[dict[str, str]] = []
         self.may_read_agents = True
@@ -448,6 +724,7 @@ class Collector:
     def _node_sections(self, base: str) -> None:
         path = f"{base}/status"
         if (status := self._try(path, lambda: self.client.first(path))) is not None:
+            self.status = status
             self._section(
                 "manager", path, lambda: {"major": self.major, "processes": processes(status)}
             )
@@ -541,8 +818,14 @@ class Collector:
 
     def _piggyback(self) -> None:
         # 000 is the 4.x manager itself
-        agents = [a for a in self.client.paged("/agents") if a["id"] != "000"]
+        # The list may change between two pages, an agent can then appear twice
+        agents = list(
+            {a["id"]: a for a in self.client.paged("/agents") if a["id"] != "000"}.values()
+        )
         names = piggyback_names(agents)
+        if not self.args.piggyback_all_agents:
+            agents = [a for a in agents if a.get("status") != "active"]
+        from_indexer = self._from_indexer(agents)
         details = []
         if self.major < 5 and self.args.piggyback_sca:
             details.append(("sca", "/sca/{}"))
@@ -553,17 +836,19 @@ class Collector:
 
         for agent in agents:
             active = agent.get("status") == "active"
-            if active and not self.args.piggyback_all_agents:
-                continue
+            data = self._agent(agent)  # may fail: not inside the piggyback block
             print(f"<<<<{names[agent['id']]}>>>>")
-            write_section("agent", self._agent(agent))
+            write_section("agent", data)
+            for section, by_name in from_indexer.items():
+                if agent.get("name") in by_name:
+                    write_section(section, by_name[agent["name"]])
             for section, path in details if active and not stopped else ():
                 try:
                     items = self.client.items(path.format(agent["id"]))
                 except WazuhError as exc:
                     last_endpoint = path.format("{agent_id}")
                     failed.setdefault(last_endpoint, []).append(str(exc))
-                    if isinstance(exc, (RateLimited, NoAnswer)):
+                    if isinstance(exc, (LoginRefused, RateLimited, NoAnswer)):
                         stopped = True
                         break
                     continue
@@ -578,13 +863,60 @@ class Collector:
                 text = f"{len(messages)} agent(s), first error: {messages[0]}"
             self.errors.append({"endpoint": endpoint, "error": text})
 
+    def _from_indexer(self, agents: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        """Section name -> agent name -> data, for all agents that have ever sent data."""
+        names = [
+            a["name"]
+            for a in agents
+            if a.get("name") and a.get("status") in ("active", "disconnected")
+        ]
+        if not self.indexer or not names:
+            return {}
+        queries = IndexerQueries(self.indexer, self.major)
+        wanted: dict[str, Callable[[], Any]] = {
+            "vulnerabilities": lambda: self._vulnerabilities(queries, names),
+            "alerts": lambda: queries.alerts(names),
+        }
+        if self.major >= 5:  # the server API of 4.x has it, see 'details'
+            wanted["sca"] = lambda: queries.sca(names)
+        return {
+            kind: data
+            for kind, func in wanted.items()
+            if kind in self.args.indexer_data
+            and (data := self._try(f"indexer, {kind}", func)) is not None
+        }
+
+    def _vulnerabilities(self, queries: IndexerQueries, names: list[str]) -> dict[str, Any]:
+        if self.major >= 5:
+            modules = (self.status.get("wazuh-manager-modulesd") or {}).get("modules") or {}
+            detector = modules.get("vulnerability-detector") or {}
+            enabled = detector.get("enabled") is not False
+            ready = detector.get("available") is not False
+        else:
+            section, path = "vulnerability-detection", "/manager/configuration"
+            config = self._try(path, lambda: self.client.items(path, {"section": section})) or [{}]
+            enabled = (config[0].get(section) or {}).get("enabled") != "no"
+            ready = True  # 4.x does not tell
+        if not enabled:
+            raise WazuhError("the vulnerability detection of Wazuh is switched off")
+        return queries.vulnerabilities(names, ready)
+
     @staticmethod
     def _agent(agent: dict[str, Any]) -> dict[str, Any]:
         os_info = agent.get("os") or {}
         return {
             **{
                 key: agent.get(key) or ""
-                for key in ("id", "name", "ip", "status", "version", "manager", "node_name")
+                for key in (
+                    "id",
+                    "name",
+                    "ip",
+                    "status",
+                    "version",
+                    "manager",
+                    "node_name",
+                    "group_config_status",
+                )
             },
             "group": agent.get("group") or [],
             **{f"os_{key}": os_info.get(key) or "" for key in ("name", "platform", "version")},
@@ -616,22 +948,51 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--piggyback-syscheck", action="store_true", help="last FIM scan of active agents (4.x)"
     )
+    parser.add_argument("--indexer-address", default="", help="default: address of the API")
+    parser.add_argument("--indexer-port", type=int, default=9200, help="default: 9200")
+    parser.add_argument("--indexer-username", default="", help="switches the indexer on")
+    parser_add_secret_option(
+        parser, long="--indexer-password", help="password of the indexer user", required=False
+    )
+    parser.add_argument("--indexer-no-cert-check", action="store_true", help="do not verify TLS")
+    parser.add_argument(
+        "--indexer-data",
+        action="append",
+        choices=INDEXER_DATA,
+        default=[],
+        help="piggyback data from the indexer, can be repeated",
+    )
     parser.add_argument("--debug", action="store_true", help="show tracebacks")
     return parser.parse_args(argv)
 
 
+# Unexpected errors are not caught, the decorator makes a crash report of them
+@report_agent_crashes("wazuh", VERSION)
 def main(argv: list[str] | None = None) -> int:
     args = parse_arguments(argv)
+    timeouts = Timeouts()
     client = WazuhClient(
         args.hostname,
         args.port,
         args.username,
-        resolve_secret_option(args, "password").reveal(),
+        resolve_secret_option(args, "password"),
         not args.no_cert_check,
         args.timeout,
+        timeouts,
     )
+    indexer = None
+    if args.indexer_username:
+        indexer = IndexerClient(
+            args.indexer_address or args.hostname,
+            args.indexer_port,
+            args.indexer_username,
+            resolve_secret_option(args, "indexer_password"),
+            not args.indexer_no_cert_check,
+            args.timeout,
+            timeouts,
+        )
     try:
-        Collector(client, args).run()
+        Collector(client, args, indexer).run()
     except WazuhError as exc:
         if args.debug:
             raise

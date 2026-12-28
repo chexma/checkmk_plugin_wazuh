@@ -20,6 +20,7 @@ from cmk.rulesets.v1.form_specs import (
     String,
     TimeMagnitude,
     TimeSpan,
+    validators,
 )
 from cmk.rulesets.v1.rule_specs import (
     CheckParameters,
@@ -132,7 +133,10 @@ def _wazuh_manager_form():
                         "Use the names shown in the service, e.g. <tt>wazuh-remoted</tt>. "
                         "Processes that Wazuh 5.0 no longer has are ignored there."
                     ),
-                    element_template=String(title=Title("Process name")),
+                    element_template=String(
+                        title=Title("Process name"),
+                        custom_validate=(validators.LengthInRange(min_value=1),),
+                    ),
                 ),
             ),
         },
@@ -227,6 +231,14 @@ def _wazuh_agent_form():
                     migrate=_levels_to_float,
                     level_direction=LevelDirection.UPPER,
                     prefill_fixed_levels=DefaultValue(value=(3600.0, 86400.0)),
+                ),
+            ),
+            "state_not_synced": DictElement(
+                required=False,
+                parameter_form=ServiceState(
+                    title=Title("State when the group configuration is not synchronized"),
+                    help_text=Help("Only for active agents. Only Wazuh 4.x reports this."),
+                    prefill=DefaultValue(ServiceState.WARN),
                 ),
             ),
         },
@@ -571,5 +583,113 @@ rule_spec_wazuh_tls = CheckParameters(
     title=Title("Wazuh Agent TLS Certificate"),
     topic=Topic.APPLICATIONS,
     parameter_form=_wazuh_tls_form,
+    condition=HostCondition(),
+)
+
+
+# ============================================================================
+# Wazuh Vulnerabilities
+# ============================================================================
+
+
+def _wazuh_vulnerabilities_form():
+    return Dictionary(
+        title=Title("Wazuh Vulnerabilities Settings"),
+        help_text=Help(
+            "Open vulnerabilities in the packages of a host, from the Wazuh indexer. By default, "
+            "only the age of the oldest critical one alerts: nearly every host has open ones."
+        ),
+        elements={
+            "levels_age_critical": DictElement(
+                required=False,
+                parameter_form=SimpleLevels(
+                    title=Title("Age of the oldest critical vulnerability"),
+                    help_text=Help(
+                        "Time since Wazuh detected it. It starts again when the package is updated "
+                        "to a version that is still vulnerable."
+                    ),
+                    form_spec_template=TimeSpan(
+                        displayed_magnitudes=[TimeMagnitude.DAY, TimeMagnitude.HOUR]
+                    ),
+                    level_direction=LevelDirection.UPPER,
+                    prefill_fixed_levels=DefaultValue(value=(30 * 86400.0, 90 * 86400.0)),
+                ),
+            ),
+            "levels_critical": DictElement(
+                required=False,
+                parameter_form=SimpleLevels(
+                    title=Title("Critical vulnerabilities"),
+                    help_text=Help("Number of open critical vulnerabilities"),
+                    form_spec_template=Integer(),
+                    level_direction=LevelDirection.UPPER,
+                    prefill_fixed_levels=DefaultValue(value=(1, 10)),
+                ),
+            ),
+            "levels_high": DictElement(
+                required=False,
+                parameter_form=SimpleLevels(
+                    title=Title("High vulnerabilities"),
+                    help_text=Help("Number of open vulnerabilities with severity high"),
+                    form_spec_template=Integer(),
+                    level_direction=LevelDirection.UPPER,
+                    prefill_fixed_levels=DefaultValue(value=(10, 50)),
+                ),
+            ),
+        },
+    )
+
+
+rule_spec_wazuh_vulnerabilities = CheckParameters(
+    name="wazuh_vulnerabilities",
+    title=Title("Wazuh Vulnerabilities"),
+    topic=Topic.APPLICATIONS,
+    parameter_form=_wazuh_vulnerabilities_form,
+    condition=HostCondition(),
+)
+
+
+# ============================================================================
+# Wazuh Alerts
+# ============================================================================
+
+
+def _wazuh_alerts_form():
+    return Dictionary(
+        title=Title("Wazuh Alerts Settings"),
+        help_text=Help(
+            "Severe alerts of a host within the last hour, from the Wazuh indexer. Wazuh 4.x: "
+            "rule level 15 and higher is critical, 12 to 14 is high. Wazuh 5.0: findings with "
+            "these levels."
+        ),
+        elements={
+            "levels_critical": DictElement(
+                required=False,
+                parameter_form=SimpleLevels(
+                    title=Title("Critical alerts"),
+                    help_text=Help("Number of critical alerts within the last hour"),
+                    form_spec_template=Integer(),
+                    level_direction=LevelDirection.UPPER,
+                    prefill_fixed_levels=DefaultValue(value=(1, 5)),
+                ),
+            ),
+            "levels_high": DictElement(
+                required=False,
+                parameter_form=SimpleLevels(
+                    title=Title("High alerts"),
+                    help_text=Help("Number of alerts with severity high within the last hour"),
+                    form_spec_template=Integer(),
+                    level_direction=LevelDirection.UPPER,
+                    prefill_fixed_levels=DefaultValue(value=(10, 50)),
+                ),
+            ),
+        },
+    )
+
+
+rule_spec_wazuh_alerts = CheckParameters(
+    name="wazuh_alerts",
+    title=Title("Wazuh Alerts"),
+    topic=Topic.APPLICATIONS,
+    parameter_form=_wazuh_alerts_form,
     condition=HostCondition(),
 )

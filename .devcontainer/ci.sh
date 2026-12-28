@@ -17,6 +17,11 @@ for dir in plugins tests; do
     if [[ -d "$dir" ]]; then src+=("$dir"); fi
 done
 
+# The linters skip files without .py extension in directories
+while IFS= read -r file; do
+    if head -n 1 "$file" | grep -q python; then src+=("$file"); fi
+done < <(find plugins/*/libexec -type f ! -name '*.py*' ! -name '.*' 2>/dev/null)
+
 echo "::group::black / isort / flake8"
 black --check --diff "${src[@]}"
 isort --check-only --diff "${src[@]}"

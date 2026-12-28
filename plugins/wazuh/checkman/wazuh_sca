@@ -5,8 +5,9 @@ license: GPLv2
 distribution: Andre Eckstein & Elvis Ibrahimi
 description:
  This check shows the result of a Security Configuration Assessment policy of a
- Wazuh 4.x agent. Levels can be set for the score and the number of failed
- checks. Wazuh 5.0 has no API for this.
+ Wazuh agent. Levels can be set for the score and the number of failed checks.
+ Wazuh 5.0 has the results only in the indexer, which has to be configured in the
+ rule of the special agent.
 
 item:
  The ID of the policy, e.g. {cis_ubuntu22-04}.

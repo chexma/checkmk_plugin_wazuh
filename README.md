@@ -1,6 +1,6 @@
 # Wazuh CheckMK Plugin
 
-A Checkmk 2.5 special agent plugin for monitoring [Wazuh](https://wazuh.com/) SIEM/XDR 4.14 and 5.0 via the server API.
+A Checkmk 2.5 special agent plugin for monitoring [Wazuh](https://wazuh.com/) SIEM/XDR 4.14 and 5.0 via the server API and, optionally, the Wazuh indexer.
 The version of Wazuh is detected automatically; services and rules stay the same when Wazuh is upgraded.
 
 ## Services
@@ -25,17 +25,20 @@ The version of Wazuh is detected automatically; services and rules stay the same
 
 | Service | Description | Wazuh |
 |---------|-------------|-------|
-| **Wazuh Agent** | Status, version, last keepalive | 4.14, 5.0 |
-| **Wazuh SCA %s** | Security Configuration Assessment per policy | 4.14 |
+| **Wazuh Agent** | Status, version, last keepalive; on 4.14 also whether the group configuration arrived | 4.14, 5.0 |
+| **Wazuh Vulnerabilities** | Open vulnerabilities by severity, age of the oldest critical one | 4.14, 5.0, indexer |
+| **Wazuh Alerts** | Critical and high alerts of the last hour | 4.14, 5.0, indexer |
+| **Wazuh SCA %s** | Security Configuration Assessment per policy | 4.14; 5.0 with indexer |
 | **Wazuh Syscheck** | Age of the last file integrity scan | 4.14 |
 
-Wazuh 5.0 has no API for the services marked 4.14 only. After an upgrade they become stale; run a service discovery to remove them.
+Services marked *indexer* need the option *Wazuh indexer*, see below. Wazuh 5.0 has no API for the services marked 4.14 only. After an upgrade they become stale; run a service discovery to remove them.
 
 ## Requirements
 
 - Checkmk 2.5.0 or later
 - Wazuh 4.14 or 5.0 with the server API (default port 55000)
 - An API user with read access, see below
+- For vulnerabilities and alerts: access to the Wazuh indexer (default port 9200) with a user of its own
 
 ## Installation
 
@@ -55,10 +58,42 @@ Download the latest MKP from the [Releases page](https://github.com/chexma/check
    | Username, password | The password is handed over through the password store |
    | Disable certificate verification | For the self-signed certificate of a default installation |
    | Piggyback options | Data for disconnected or all agents, on 4.14 also SCA and syscheck |
+   | Wazuh indexer | Vulnerabilities, alerts and on 5.0 SCA per host, see below |
 
 3. **Configure the host**: set "Checkmk agent / API integrations" to "Configured API integrations, no Checkmk agent".
 
 4. Run a service discovery and activate the changes.
+
+### Security state per host (Wazuh indexer)
+
+The server API has no vulnerabilities and no alerts, they are in the indexer. To get them on the hosts of the agents:
+
+1. Create a role in the indexer that may only read these indices, and a user with this role. In the dashboard: Indexer management > Security. Or as administrator with the REST API:
+
+   ```bash
+   curl -k -u admin -X PUT https://<INDEXER>:9200/_plugins/_security/api/roles/checkmk \
+     -H 'Content-Type: application/json' -d '{
+       "index_permissions": [{
+         "index_patterns": [
+           "wazuh-states-vulnerabilities*", "wazuh-states-inventory-packages*",
+           "wazuh-states-sca*", "wazuh-findings-v5-*", "wazuh-alerts-4.x-*"
+         ],
+         "allowed_actions": ["read"]
+       }]
+     }'
+   curl -k -u admin -X PUT https://<INDEXER>:9200/_plugins/_security/api/internalusers/checkmk \
+     -H 'Content-Type: application/json' \
+     -d '{"password": "<PASSWORD>", "opendistro_security_roles": ["checkmk"]}'
+   ```
+
+2. In the rule, select *Include active agents in piggyback* and fill in *Wazuh indexer*. The default address is that of the API.
+
+The special agent sends one or two queries per kind of data and 500 agents, not per agent. If the indexer is short of memory for a moment, the query is repeated. If a query fails, the service *Wazuh API* reports the reason; all other services keep working.
+
+- **Vulnerabilities** need the vulnerability detection of Wazuh. If it is switched off, *Wazuh API* reports that. A host without vulnerabilities is OK only if Wazuh has its package list, otherwise the service is UNKNOWN. Vulnerabilities still under evaluation are not counted. Like in the Wazuh dashboard, a vulnerability counts once for every package it affects. The age is the time since Wazuh found it in the installed version: it starts again when a package is updated to a version that is still vulnerable.
+- **Alerts**: on 4.14 rule level 15 and higher is critical, 12 to 14 is high; on 5.0 these are findings with these levels.
+- Disconnected agents keep the services, with the last known state.
+- Agents are matched by their name. If several Wazuh clusters write to one indexer, agents with the same name in two clusters are added up.
 
 ### Cluster
 
@@ -67,6 +102,12 @@ One host for the master is enough for the services of the whole cluster. To moni
 ### Many agents
 
 SCA and syscheck take one query each per active agent. The Wazuh API allows 300 queries per minute by default (`max_request_per_minute`), enough for about 140 agents with both options. When the limit is reached, the remaining agents get no SCA and syscheck data and the service *Wazuh API* reports it. Raise the limit in Wazuh, or give the special agent a longer check interval.
+
+Checkmk stops a special agent after 60 seconds. The agent therefore sends no more queries after 50 seconds: the services that got data keep it, and the service *Wazuh API* reports what is missing.
+
+### Which agents get piggyback data
+
+With only *disconnected agents* selected, the data of an agent ends as soon as it is active again: its host then keeps the last state, *disconnected*. This suits hosts that are created and removed automatically. To monitor hosts permanently, also select *Include active agents*. SCA and syscheck exist only for active agents and need this option, too.
 
 ### Piggyback host names
 
@@ -140,6 +181,18 @@ A critical entry is always CRIT. Warnings do not alert by default because Wazuh 
 | Score below | 70% | 50% |
 | Failed checks | 10 | 25 |
 
+### Wazuh Vulnerabilities (per agent)
+| Metric | WARN | CRIT |
+|--------|------|------|
+| Age of the oldest critical one | 30 days | 90 days |
+| Number of critical, high | - | - |
+
+### Wazuh Alerts (per agent)
+| Metric, last hour | WARN | CRIT |
+|--------|------|------|
+| Critical | 1 | 5 |
+| High | - | - |
+
 ### Wazuh Syscheck (per agent)
 | Metric | WARN | CRIT |
 |--------|------|------|
@@ -147,7 +200,7 @@ A critical entry is always CRIT. Warnings do not alert by default because Wazuh 
 
 ## Development
 
-`tests/` runs without Wazuh, on answers recorded from 4.14.12 and 5.0.0. `tests/integration/wazuh4.sh` and `wazuh5.sh` start a real cluster (master, worker, agents) in Docker, one at a time; see the comments in the scripts.
+`tests/` runs without Wazuh, on answers recorded from 4.14.12 and 5.0.0. `tests/integration/wazuh4.sh` and `wazuh5.sh` start a real cluster (master, worker, agents) in Docker, one at a time, optionally with an indexer; see the comments in the scripts.
 
 ## License
 
