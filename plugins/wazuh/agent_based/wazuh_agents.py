@@ -70,7 +70,8 @@ check_plugin_wazuh_agents = CheckPlugin(
     check_function=check_wazuh_agents,
     check_default_parameters={
         "levels_disconnected": ("fixed", (1, 5)),
-        "levels_disconnected_percent": ("fixed", (5.0, 10.0)),
+        # With up to 10 agents, a single one would be 10 % or more
+        "levels_disconnected_percent": ("no_levels", None),
         "levels_never_connected": ("fixed", (5, 10)),
         "levels_pending": ("fixed", (10, 20)),
     },

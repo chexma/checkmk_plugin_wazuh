@@ -290,7 +290,9 @@ def test_cluster_sync(section, setting, expected):
 def test_agents(section, major, total):
     params = wazuh_agents.check_plugin_wazuh_agents.check_default_parameters
     out = list(wazuh_agents.check_wazuh_agents(params, section(major, "agents")))
-    assert worst(out) is State.CRIT  # 1 of 4 or 5 disconnected: over 10 %
+    assert worst(out) is State.WARN  # 1 disconnected, whatever its share is
+    share = {"levels_disconnected_percent": ("fixed", (5.0, 10.0))}
+    assert worst(wazuh_agents.check_wazuh_agents(share, section(major, "agents"))) is State.CRIT
     assert metrics(out)["wazuh_agents_total"] == total
     assert metrics(out)["wazuh_agents_disconnected"] == 1
 

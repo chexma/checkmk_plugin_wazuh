@@ -139,7 +139,7 @@ cmk --debug -vI <hostname>
 | Metric | WARN | CRIT |
 |--------|------|------|
 | Disconnected agents | 1 | 5 |
-| Disconnected % | 5% | 10% |
+| Disconnected % | - | - |
 | Never connected | 5 | 10 |
 | Pending | 10 | 20 |
 

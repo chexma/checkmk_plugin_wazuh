@@ -3,6 +3,7 @@
 - **Unreleased** - Fewer false alarms, found on real servers
   - Wazuh Alerts: alerts about found vulnerabilities are not counted any more. After the first scan of a host and whenever new vulnerabilities became known, the service alerted although Wazuh Vulnerabilities shows them already (4.14 and 5.0)
   - Wazuh SCA: no default levels any more, a freshly installed Windows Server 2025 or Ubuntu 26.04 was always CRIT. Levels set by rule stay as they are
+  - Wazuh Agents: no default levels for the share of disconnected agents any more, with up to 10 agents a single one was CRIT. The levels for their number stay (WARN from 1, CRIT from 5)
   - Wazuh Vulnerabilities: the perfometer has one bar for critical and one for high, before it was full from about 50 vulnerabilities on; new graph with the critical ones only
   - Wazuh Agents Outdated: new perfometer
 
