@@ -52,6 +52,9 @@ def check_wazuh_vulnerabilities(params: Mapping[str, Any], section: Section) -> 
     if unrated := counts.get("unrated"):
         yield Result(state=State.OK, notice=f"Without severity: {unrated}")
 
+    if number := section.get("critical_without_update"):
+        yield Result(state=State.OK, summary=f"Critical without an update: {number}")
+    # Those without an update are left out, nobody could do anything about an alert
     if (oldest := section.get("oldest_critical")) is not None:
         yield from check_levels(
             max(0.0, time.time() - oldest),

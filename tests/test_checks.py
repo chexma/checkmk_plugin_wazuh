@@ -569,6 +569,14 @@ def test_vulnerabilities_none_and_not_scanned():
     assert [len(list(discover({"scanned": s}))) for s in (True, False)] == [1, 0]
 
 
+def test_vulnerabilities_without_an_update():
+    out = vulnerabilities(counts={"critical": 27}, critical_without_update=27)
+    assert worst(out) is State.OK
+    assert "Critical without an update: 27" in summary(out)
+    assert metrics(out)["wazuh_vulnerabilities_critical"] == 27
+    assert "without an update" not in text(vulnerabilities(counts={"critical": 1}))
+
+
 def test_vulnerabilities_levels_for_numbers():
     levels = {"levels_critical": ("fixed", (1, 10)), "levels_high": ("fixed", (10, 50))}
     assert worst(vulnerabilities(levels, counts={"critical": 1})) is State.WARN

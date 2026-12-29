@@ -9,6 +9,13 @@
   "agents": {
    "buckets": [
     {
+     "critical_with_update": {
+      "doc_count": 3,
+      "oldest": {
+       "value": 1798401429252.0,
+       "value_as_string": "2026-12-27T19:57:09.252Z"
+      }
+     },
      "doc_count": 599,
      "key": "web_1.example",
      "severe": {
@@ -44,35 +51,19 @@
       "buckets": [
        {
         "doc_count": 349,
-        "key": "Medium",
-        "oldest": {
-         "value": 1798401429226.0,
-         "value_as_string": "2026-12-27T19:57:09.226Z"
-        }
+        "key": "Medium"
        },
        {
         "doc_count": 162,
-        "key": "High",
-        "oldest": {
-         "value": 1798401429227.0,
-         "value_as_string": "2026-12-27T19:57:09.227Z"
-        }
+        "key": "High"
        },
        {
         "doc_count": 85,
-        "key": "Low",
-        "oldest": {
-         "value": 1798401429228.0,
-         "value_as_string": "2026-12-27T19:57:09.228Z"
-        }
+        "key": "Low"
        },
        {
         "doc_count": 3,
-        "key": "Critical",
-        "oldest": {
-         "value": 1798401429252.0,
-         "value_as_string": "2026-12-27T19:57:09.252Z"
-        }
+        "key": "Critical"
        }
       ],
       "doc_count_error_upper_bound": 0,

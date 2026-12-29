@@ -493,12 +493,27 @@ class IndexerQueries:
 
     def vulnerabilities(self, names: list[str], feed_ready: bool) -> dict[str, dict[str, Any]]:
         """Open vulnerabilities. 'scanned' tells no vulnerabilities from no data."""
+        # Other conditions name a version that is not affected, or leave room for one
+        no_update = (
+            "All versions affected; no fixed version yet"
+            if self.major >= 5
+            else "Package default status"
+        )
         found = self._by_agent(
             "wazuh-states-vulnerabilities*",
             names,
             {
                 "severity": {
                     "terms": {"field": "vulnerability.severity", "missing": "-", "size": 20},
+                },
+                # Only their age is of interest, nobody can fix the others
+                "critical_with_update": {
+                    "filter": {
+                        "bool": {
+                            "filter": [{"term": {"vulnerability.severity": "Critical"}}],
+                            "must_not": [{"term": {"vulnerability.scanner.condition": no_update}}],
+                        }
+                    },
                     "aggs": {"oldest": {"min": {"field": "vulnerability.detected_at"}}},
                 },
                 "severe": {
@@ -526,16 +541,16 @@ class IndexerQueries:
     @staticmethod
     def _vulnerabilities(bucket: dict[str, Any]) -> dict[str, Any]:
         counts: dict[str, int] = {}
-        oldest = None
         for key, severity in _buckets(bucket, "severity").items():
             name = key.lower() if key.lower() in SEVERITIES else "unrated"
             counts[name] = counts.get(name, 0) + severity["doc_count"]
-            if name == "critical":
-                oldest = severity["oldest"]["value"]
+        with_update = bucket["critical_with_update"]
+        oldest = with_update["oldest"]["value"]
         packages = _buckets(bucket["severe"], "packages")
         return {
             "scanned": True,
             "counts": counts,
+            "critical_without_update": counts.get("critical", 0) - with_update["doc_count"],
             "oldest_critical": oldest / 1000.0 if oldest is not None else None,
             "packages": [[name, b["doc_count"]] for name, b in packages.items()],
         }

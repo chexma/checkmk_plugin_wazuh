@@ -32,7 +32,8 @@ SUFFIXES = {
     "configuration": "configuration",
 }
 # Recorded with tests/integration/record_indexer.py. Vulnerabilities and alerts were
-# found by Wazuh itself, on an agent with old packages and with suspicious log lines
+# found by Wazuh itself, on an agent with old packages and with suspicious log lines.
+# 'critical_with_update' was added by hand from the recorded values of the critical ones
 INDEXER_FILES = {
     "wazuh-states-vulnerabilities*": "wazuh-states-vulnerabilities",
     "wazuh-states-inventory-packages*": "wazuh-states-inventory-packages",
