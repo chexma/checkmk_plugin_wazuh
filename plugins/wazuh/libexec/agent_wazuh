@@ -558,8 +558,9 @@ class IndexerQueries:
     def alerts(self, names: list[str]) -> dict[str, dict[str, Any]]:
         """High and critical alerts of the last hour, without found vulnerabilities.
 
-        Wazuh also writes an alert for every vulnerability it finds: thousands after
-        the first scan, some more whenever new ones become known. They are no
+        Wazuh also writes an alert for every vulnerability it finds after the first
+        scan: some whenever new ones become known, thousands when Windows is updated
+        to a build that is still vulnerable, all of them count as new then. They are no
         incidents, and wazuh_vulnerabilities reports them as long as they are open.
         """
         if self.major >= 5:
