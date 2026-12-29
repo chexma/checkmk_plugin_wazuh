@@ -67,9 +67,10 @@ check_plugin_wazuh_sca = CheckPlugin(
     service_name="Wazuh SCA %s",
     discovery_function=discover_wazuh_sca,
     check_function=check_wazuh_sca,
+    # A freshly installed system fails hundreds of checks of a CIS benchmark
     check_default_parameters={
-        "score_levels": ("fixed", (70.0, 50.0)),
-        "failed_levels": ("fixed", (10, 25)),
+        "score_levels": ("no_levels", None),
+        "failed_levels": ("no_levels", None),
     },
     check_ruleset_name="wazuh_sca",
 )

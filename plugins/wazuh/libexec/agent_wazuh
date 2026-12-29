@@ -541,20 +541,28 @@ class IndexerQueries:
         }
 
     def alerts(self, names: list[str]) -> dict[str, dict[str, Any]]:
-        """High and critical alerts of the last hour."""
+        """High and critical alerts of the last hour, without found vulnerabilities.
+
+        Wazuh also writes an alert for every vulnerability it finds: thousands after
+        the first scan, some more whenever new ones become known. They are no
+        incidents, and wazuh_vulnerabilities reports them as long as they are open.
+        """
         if self.major >= 5:
             index, time, title = "wazuh-findings-v5-*", "@timestamp", "wazuh.rule.title"
             critical: dict[str, Any] = {"term": {"wazuh.rule.level": "critical"}}
             severe: dict[str, Any] = {"terms": {"wazuh.rule.level": ["high", "critical"]}}
+            vulnerability = {"wazuh.integration.name": "wazuh-vd"}
         else:
             index, time, title = "wazuh-alerts-4.x-*", "timestamp", "rule.description"
             critical = {"range": {"rule.level": {"gte": 15}}}
             severe = {"range": {"rule.level": {"gte": 12}}}
+            vulnerability = {"rule.groups": "vulnerability-detector"}
         found = self._by_agent(
             index,
             names,
             {"critical": {"filter": critical}, "rules": {"terms": {"field": title, "size": 5}}},
             filters=[severe, {"range": {time: {"gte": "now-1h"}}}],
+            must_not=[{"term": vulnerability}],
         )
         result = {}
         for name in names:

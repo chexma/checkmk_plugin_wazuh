@@ -499,7 +499,12 @@ def test_sca(section):
     (service,) = wazuh_sca.discover_wazuh_sca(data)
     params = wazuh_sca.check_plugin_wazuh_sca.check_default_parameters
     out = list(wazuh_sca.check_wazuh_sca(service.item, params, data))
-    assert worst(out) is State.CRIT  # 46 failed checks
+    assert worst(out) is State.OK  # a freshly installed system fails hundreds of checks
+    for levels in (
+        {"score_levels": ("fixed", (70.0, 50.0))},
+        {"failed_levels": ("fixed", (1, 50))},
+    ):
+        assert worst(wazuh_sca.check_wazuh_sca(service.item, levels, data)) is State.WARN
     assert metrics(out)["wazuh_sca_score"] == 51
     assert summary(out).count("51") == 1
     assert list(wazuh_sca.check_wazuh_sca("gone", params, data)) == []

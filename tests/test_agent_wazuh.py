@@ -522,6 +522,26 @@ def test_many_agents_are_queried_in_pages(agent, monkeypatch):
     assert len(result) == 1201
 
 
+@pytest.mark.parametrize(
+    "major, source",
+    [
+        (4, {"rule.groups": "vulnerability-detector"}),
+        (5, {"wazuh.integration.name": "wazuh-vd"}),
+    ],
+)
+def test_vulnerabilities_are_no_alerts(agent, major, source):
+    """Wazuh writes an alert for every vulnerability it finds, they have their own service."""
+    queries = []
+
+    class Client:
+        def search(self, _index, query, _aggs):
+            queries.append(query)
+            return {"agents": {"buckets": []}}
+
+    agent.IndexerQueries(Client(), major).alerts(["a"])
+    assert [query["must_not"] for query in queries] == [[{"term": source}]]
+
+
 def test_group_configuration_status(run_agent):
     assert run_agent(4, "--piggyback-all-agents")["web-1-example", "wazuh_agent"][
         "group_config_status"

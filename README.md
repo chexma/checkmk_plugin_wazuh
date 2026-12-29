@@ -3,6 +3,8 @@
 A Checkmk 2.5 special agent plugin for monitoring [Wazuh](https://wazuh.com/) SIEM/XDR 4.14 and 5.0 via the server API and, optionally, the Wazuh indexer.
 The version of Wazuh is detected automatically; services and rules stay the same when Wazuh is upgraded.
 
+Both versions are supported. Wazuh 4.14 gets corrections, new features are made for 5.x.
+
 ## Services
 
 ### Manager services
@@ -91,7 +93,7 @@ The server API has no vulnerabilities and no alerts, they are in the indexer. To
 The special agent sends one or two queries per kind of data and 500 agents, not per agent. If the indexer is short of memory for a moment, the query is repeated. If a query fails, the service *Wazuh API* reports the reason; all other services keep working.
 
 - **Vulnerabilities** need the vulnerability detection of Wazuh. If it is switched off, *Wazuh API* reports that. A host without vulnerabilities is OK only if Wazuh has its package list, otherwise the service is UNKNOWN. Vulnerabilities still under evaluation are not counted. Like in the Wazuh dashboard, a vulnerability counts once for every package it affects. The age is the time since Wazuh found it in the installed version: it starts again when a package is updated to a version that is still vulnerable.
-- **Alerts**: on 4.14 rule level 15 and higher is critical, 12 to 14 is high; on 5.0 these are findings with these levels.
+- **Alerts**: on 4.14 rule level 15 and higher is critical, 12 to 14 is high; on 5.0 these are findings with these levels. Wazuh also writes an alert for every vulnerability it finds; these are not counted, *Wazuh Vulnerabilities* shows them.
 - Disconnected agents keep the services, with the last known state.
 - Agents are matched by their name. If several Wazuh clusters write to one indexer, agents with the same name in two clusters are added up.
 
@@ -178,8 +180,10 @@ A critical entry is always CRIT. Warnings do not alert by default because Wazuh 
 ### Wazuh SCA (per agent)
 | Metric | WARN | CRIT |
 |--------|------|------|
-| Score below | 70% | 50% |
-| Failed checks | 10 | 25 |
+| Score below | - | - |
+| Failed checks | - | - |
+
+A freshly installed system fails hundreds of checks of a CIS benchmark. Set the levels by rule to match your own hardening.
 
 ### Wazuh Vulnerabilities (per agent)
 | Metric | WARN | CRIT |
