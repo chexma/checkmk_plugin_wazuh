@@ -3,6 +3,8 @@
 - **Unreleased** - Fewer false alarms, found on real servers
   - Wazuh Alerts: alerts about found vulnerabilities are not counted any more. After the first scan of a host and whenever new vulnerabilities became known, the service alerted although Wazuh Vulnerabilities shows them already (4.14 and 5.0)
   - Wazuh SCA: no default levels any more, a freshly installed Windows Server 2025 or Ubuntu 26.04 was always CRIT. Levels set by rule stay as they are
+  - Wazuh Vulnerabilities: the perfometer has one bar for critical and one for high, before it was full from about 50 vulnerabilities on; new graph with the critical ones only
+  - Wazuh Agents Outdated: new perfometer
 
 - **1.1.0** - 27.12.2026 - Security state per host, more robust special agent
   - New services per host from the Wazuh indexer: Wazuh Vulnerabilities (open ones by severity, age of the oldest critical one) and Wazuh Alerts (critical and high alerts of the last hour). They need the new option "Wazuh indexer" and a user with read access, see README
