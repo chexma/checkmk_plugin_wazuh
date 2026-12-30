@@ -133,6 +133,24 @@ def test_command_options():
     assert "--piggyback-sca" not in args
 
 
+def test_command_intervals(agent):
+    base = {"username": "u", "password": Secret(0)}
+    assert not any("interval" in str(a) for a in command(base))
+    args = command({**base, "vulnerabilities_interval": 0.0, "scans_interval": 7200.0})
+    parsed = agent.parse_arguments(["x" if isinstance(a, Secret) else a for a in args])
+    assert (parsed.vulnerabilities_interval, parsed.scans_interval) == (0, 7200)
+
+
+def test_interval_forms_show_the_defaults_of_the_agent(agent):
+    elements = special_agent.rule_spec_wazuh.parameter_form().elements
+    defaults = agent.parse_arguments(["--hostname=x", "--password=x"])
+    for name in ("vulnerabilities_interval", "scans_interval"):
+        form = elements[name].parameter_form
+        assert isinstance(form, TimeSpan)
+        assert form.prefill.value == getattr(defaults, name)
+        assert accepts(form, 0.0) and not accepts(form, -60.0) and not accepts(form, 90000.0)
+
+
 def test_command_host_without_ip_uses_its_name():
     args = command({"username": "u", "password": Secret(0)}, ip=None)
     assert "--hostname=wazuh.example" in args

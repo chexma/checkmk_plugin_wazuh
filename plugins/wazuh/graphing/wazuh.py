@@ -13,7 +13,7 @@ from cmk.graphing.v1.metrics import (
     TimeNotation,
     Unit,
 )
-from cmk.graphing.v1.perfometers import Closed, FocusRange, Open, Perfometer
+from cmk.graphing.v1.perfometers import Closed, FocusRange, Open, Perfometer, Stacked
 
 UNIT_COUNT = Unit(DecimalNotation(""), StrictPrecision(0))
 UNIT_PERCENT = Unit(DecimalNotation("%"))
@@ -425,6 +425,13 @@ graph_wazuh_vulnerabilities = Graph(
     ],
     minimal_range=MinimalRange(0, 10),
 )
+# Among thousands of others, the critical ones are hardly visible in the graph above
+graph_wazuh_vulnerabilities_critical = Graph(
+    name="wazuh_vulnerabilities_critical",
+    title=Title("Wazuh open critical vulnerabilities"),
+    compound_lines=["wazuh_vulnerabilities_critical"],
+    minimal_range=MinimalRange(0, 10),
+)
 graph_wazuh_alerts = Graph(
     name="wazuh_alerts",
     title=Title("Wazuh severe alerts"),
@@ -438,6 +445,11 @@ perfometer_wazuh_agents = Perfometer(
     name="wazuh_agents",
     focus_range=FocusRange(Closed(0), Closed("wazuh_agents_total")),
     segments=["wazuh_agents_active"],
+)
+perfometer_wazuh_agents_outdated = Perfometer(
+    name="wazuh_agents_outdated",
+    focus_range=FocusRange(Closed(0), Open(20)),
+    segments=["wazuh_agents_outdated"],
 )
 perfometer_wazuh_sca = Perfometer(
     name="wazuh_sca",
@@ -464,10 +476,19 @@ perfometer_wazuh_tls = Perfometer(
     focus_range=FocusRange(Closed(0), Open(365 * 86400)),
     segments=["wazuh_tls_remaining_validity"],
 )
-perfometer_wazuh_vulnerabilities = Perfometer(
+# A Windows server some months behind has about 80 critical and 1700 high ones
+perfometer_wazuh_vulnerabilities = Stacked(
     name="wazuh_vulnerabilities",
-    focus_range=FocusRange(Closed(0), Open(50)),
-    segments=["wazuh_vulnerabilities_critical", "wazuh_vulnerabilities_high"],
+    lower=Perfometer(
+        name="wazuh_vulnerabilities_high",
+        focus_range=FocusRange(Closed(0), Open(2000)),
+        segments=["wazuh_vulnerabilities_high"],
+    ),
+    upper=Perfometer(
+        name="wazuh_vulnerabilities_critical",
+        focus_range=FocusRange(Closed(0), Open(100)),
+        segments=["wazuh_vulnerabilities_critical"],
+    ),
 )
 perfometer_wazuh_alerts = Perfometer(
     name="wazuh_alerts",

@@ -1,5 +1,16 @@
 # CHANGELOG
 
+- **1.1.1** - 30.12.2026 - Fewer queries, fewer false alarms, found on real servers
+  - Slowly changing data is not queried in every run any more: vulnerabilities every 15 minutes; SCA, syscheck, TLS certificate, outdated agents and ruleset every hour. Checkmk shows the age of the data. Two new options in the rule set the intervals, 0 queries everything in every run as before
+  - SCA and syscheck on Wazuh 4.14: at most 100 queries per run, spread over several runs. Before, the request limit of the API was reached with about 140 agents
+  - If one of these queries fails, the services keep the last data instead of losing it; Wazuh API reports the error
+  - Wazuh Alerts: alerts about found vulnerabilities are not counted any more. Whenever new vulnerabilities became known, or after an update to a version that is still vulnerable, the service alerted although Wazuh Vulnerabilities shows them already (4.14 and 5.0)
+  - Wazuh SCA: no default levels any more, a freshly installed Windows Server 2025 or Ubuntu 26.04 was always CRIT. Levels set by rule stay as they are
+  - Wazuh Agents: no default levels for the share of disconnected agents any more, with up to 10 agents a single one was CRIT. The levels for their number stay (WARN from 1, CRIT from 5)
+  - Wazuh Vulnerabilities: critical ones without an update (all versions of the package are affected) no longer count for the age of the oldest critical one. A fully patched Ubuntu 26.04 would have alerted after 30 days. Their number is shown
+  - Wazuh Vulnerabilities: the perfometer has one bar for critical and one for high, before it was full from about 50 vulnerabilities on; new graph with the critical ones only
+  - Wazuh Agents Outdated: new perfometer
+
 - **1.1.0** - 27.12.2026 - Security state per host, more robust special agent
   - New services per host from the Wazuh indexer: Wazuh Vulnerabilities (open ones by severity, age of the oldest critical one) and Wazuh Alerts (critical and high alerts of the last hour). They need the new option "Wazuh indexer" and a user with read access, see README
   - Wazuh SCA is available on Wazuh 5.0 as well, through the indexer

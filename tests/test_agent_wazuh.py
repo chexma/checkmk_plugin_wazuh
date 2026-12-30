@@ -431,6 +431,7 @@ def test_indexer_sections(run_agent, major):
         else {"critical": 3, "high": 162, "medium": 349, "low": 85}
     )
     assert 1.7e9 < data["oldest_critical"] < 1.9e9  # seconds, not milliseconds
+    assert data["critical_without_update"] == 0
     assert ["httpd-core", 15] in data["packages"]
     excluded = run_agent.searches[0][1]["must_not"]
     assert excluded == [{"term": {"vulnerability.under_evaluation": True}}]
@@ -440,11 +441,41 @@ def test_indexer_sections(run_agent, major):
     assert len(alerts["rules"]) == (3 if major == 4 else 2)
 
 
+@pytest.mark.parametrize(
+    "major, condition",
+    [(4, "Package default status"), (5, "All versions affected; no fixed version yet")],
+)
+def test_critical_vulnerabilities_without_an_update(agent, major, condition):
+    """An up to date Ubuntu has them for months, their age must not alert."""
+    calls = []
+
+    class Client:
+        def search(self, _index, _query, aggs):
+            calls.append(aggs)
+            bucket = {
+                "key": "a",
+                "severity": {"buckets": [{"key": "Critical", "doc_count": 27}]},
+                "critical_with_update": {"doc_count": 0, "oldest": {"value": None}},
+                "severe": {"packages": {"buckets": []}},
+            }
+            return {"agents": {"buckets": [bucket]}}
+
+    data = agent.IndexerQueries(Client(), major).vulnerabilities(["a"], True)["a"]
+    assert data["counts"] == {"critical": 27}
+    assert (data["critical_without_update"], data["oldest_critical"]) == (27, None)
+    query = calls[0]["agents"]["aggs"]["critical_with_update"]["filter"]["bool"]
+    assert query == {
+        "filter": [{"term": {"vulnerability.severity": "Critical"}}],
+        "must_not": [{"term": {"vulnerability.scanner.condition": condition}}],
+    }
+
+
 def test_vulnerabilities_without_a_known_severity(run_agent):
     answer = load_fixture(4, "wazuh-states-vulnerabilities")
     (agent_bucket,) = answer["aggregations"]["agents"]["buckets"]
     for severity in agent_bucket["severity"]["buckets"]:
         severity["key"] = {"Critical": "-", "High": "None"}.get(severity["key"], severity["key"])
+    agent_bucket["critical_with_update"] = {"doc_count": 0, "oldest": {"value": None}}
     sections = run_agent(
         4, *WITH_INDEXER, overrides={**detection_4x("yes"), VULNERABILITIES: answer}
     )
@@ -520,6 +551,26 @@ def test_many_agents_are_queried_in_pages(agent, monkeypatch):
     result = agent.IndexerQueries(Client(), 4).alerts([f"a{i}" for i in range(1201)])
     assert [len(names_) for names_, _aggs in calls] == [500, 500, 201]
     assert len(result) == 1201
+
+
+@pytest.mark.parametrize(
+    "major, source",
+    [
+        (4, {"rule.groups": "vulnerability-detector"}),
+        (5, {"wazuh.integration.name": "wazuh-vd"}),
+    ],
+)
+def test_vulnerabilities_are_no_alerts(agent, major, source):
+    """Wazuh writes an alert for every vulnerability it finds, they have their own service."""
+    queries = []
+
+    class Client:
+        def search(self, _index, query, _aggs):
+            queries.append(query)
+            return {"agents": {"buckets": []}}
+
+    agent.IndexerQueries(Client(), major).alerts(["a"])
+    assert [query["must_not"] for query in queries] == [[{"term": source}]]
 
 
 def test_group_configuration_status(run_agent):

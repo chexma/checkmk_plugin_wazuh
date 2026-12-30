@@ -10,6 +10,8 @@ description:
 
  On Wazuh 4.x, alerts with rule level 15 and higher are critical, 12 to 14 are
  high. On Wazuh 5.0, these are the findings with the levels critical and high.
+ Alerts about found vulnerabilities are not counted, the check
+ {wazuh_vulnerabilities} reports them.
 
  By default, the check is {WARN} for one critical alert and {CRIT} for five. High
  alerts have no default levels.

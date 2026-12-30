@@ -6,12 +6,16 @@ distribution: Andre Eckstein & Elvis Ibrahimi
 description:
  This check shows the open vulnerabilities that Wazuh found in the packages of a
  host, by severity. The data comes from the Wazuh indexer, which has to be
- configured in the rule of the special agent.
+ configured in the rule of the special agent. It is queried every 15 minutes by
+ default.
 
  By default, only the age of the oldest critical vulnerability alerts: {WARN}
  after 30 days, {CRIT} after 90 days since it was detected. Levels can also be
  set for the number of critical and high ones. Vulnerabilities that are still
  under evaluation are not counted.
+
+ The age leaves out critical vulnerabilities that affect all versions of a
+ package, because there is no update to install. Their number is shown.
 
  Like in Wazuh, a vulnerability counts once for every package it affects. The age
  starts again when a package is updated to a version that is still vulnerable.

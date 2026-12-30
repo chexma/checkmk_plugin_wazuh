@@ -290,7 +290,9 @@ def test_cluster_sync(section, setting, expected):
 def test_agents(section, major, total):
     params = wazuh_agents.check_plugin_wazuh_agents.check_default_parameters
     out = list(wazuh_agents.check_wazuh_agents(params, section(major, "agents")))
-    assert worst(out) is State.CRIT  # 1 of 4 or 5 disconnected: over 10 %
+    assert worst(out) is State.WARN  # 1 disconnected, whatever its share is
+    share = {"levels_disconnected_percent": ("fixed", (5.0, 10.0))}
+    assert worst(wazuh_agents.check_wazuh_agents(share, section(major, "agents"))) is State.CRIT
     assert metrics(out)["wazuh_agents_total"] == total
     assert metrics(out)["wazuh_agents_disconnected"] == 1
 
@@ -499,7 +501,12 @@ def test_sca(section):
     (service,) = wazuh_sca.discover_wazuh_sca(data)
     params = wazuh_sca.check_plugin_wazuh_sca.check_default_parameters
     out = list(wazuh_sca.check_wazuh_sca(service.item, params, data))
-    assert worst(out) is State.CRIT  # 46 failed checks
+    assert worst(out) is State.OK  # a freshly installed system fails hundreds of checks
+    for levels in (
+        {"score_levels": ("fixed", (70.0, 50.0))},
+        {"failed_levels": ("fixed", (1, 50))},
+    ):
+        assert worst(wazuh_sca.check_wazuh_sca(service.item, levels, data)) is State.WARN
     assert metrics(out)["wazuh_sca_score"] == 51
     assert summary(out).count("51") == 1
     assert list(wazuh_sca.check_wazuh_sca("gone", params, data)) == []
@@ -560,6 +567,14 @@ def test_vulnerabilities_none_and_not_scanned():
     assert worst(vulnerabilities(scanned=False)) is State.UNKNOWN
     discover = wazuh_vulnerabilities.discover_wazuh_vulnerabilities
     assert [len(list(discover({"scanned": s}))) for s in (True, False)] == [1, 0]
+
+
+def test_vulnerabilities_without_an_update():
+    out = vulnerabilities(counts={"critical": 27}, critical_without_update=27)
+    assert worst(out) is State.OK
+    assert "Critical without an update: 27" in summary(out)
+    assert metrics(out)["wazuh_vulnerabilities_critical"] == 27
+    assert "without an update" not in text(vulnerabilities(counts={"critical": 1}))
 
 
 def test_vulnerabilities_levels_for_numbers():

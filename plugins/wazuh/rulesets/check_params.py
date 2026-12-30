@@ -606,7 +606,8 @@ def _wazuh_vulnerabilities_form():
                     title=Title("Age of the oldest critical vulnerability"),
                     help_text=Help(
                         "Time since Wazuh detected it. It starts again when the package is updated "
-                        "to a version that is still vulnerable."
+                        "to a version that is still vulnerable. Vulnerabilities that affect all "
+                        "versions of a package are left out, there is no update for them."
                     ),
                     form_spec_template=TimeSpan(
                         displayed_magnitudes=[TimeMagnitude.DAY, TimeMagnitude.HOUR]
