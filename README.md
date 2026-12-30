@@ -61,6 +61,7 @@ Download the latest MKP from the [Releases page](https://github.com/chexma/check
    | Disable certificate verification | For the self-signed certificate of a default installation |
    | Piggyback options | Data for disconnected or all agents, on 4.14 also SCA and syscheck |
    | Wazuh indexer | Vulnerabilities, alerts and on 5.0 SCA per host, see below |
+   | Query ... every | How often slowly changing data is queried, see below |
 
 3. **Configure the host**: set "Checkmk agent / API integrations" to "Configured API integrations, no Checkmk agent".
 
@@ -90,7 +91,7 @@ The server API has no vulnerabilities and no alerts, they are in the indexer. To
 
 2. In the rule, select *Include active agents in piggyback* and fill in *Wazuh indexer*. The default address is that of the API.
 
-The special agent sends one or two queries per kind of data and 500 agents, not per agent. If the indexer is short of memory for a moment, the query is repeated. If a query fails, the service *Wazuh API* reports the reason; all other services keep working.
+The special agent sends one or two queries per kind of data and 500 agents, not per agent, and most of them not in every run (see *Slowly changing data*). If the indexer is short of memory for a moment, the query is repeated. If a query fails, the service *Wazuh API* reports the reason; all other services keep working.
 
 - **Vulnerabilities** need the vulnerability detection of Wazuh. If it is switched off, *Wazuh API* reports that. A host without vulnerabilities is OK only if Wazuh has its package list, otherwise the service is UNKNOWN. Vulnerabilities still under evaluation are not counted. Like in the Wazuh dashboard, a vulnerability counts once for every package it affects. The age is the time since Wazuh found it in the installed version: it starts again when a package is updated to a version that is still vulnerable. Critical vulnerabilities that affect all versions of a package do not count for the age, because there is no update to install; the service shows their number.
 - **Alerts**: on 4.14 rule level 15 and higher is critical, 12 to 14 is high; on 5.0 these are findings with these levels. Wazuh also writes an alert for every vulnerability it finds; these are not counted, *Wazuh Vulnerabilities* shows them.
@@ -101,9 +102,23 @@ The special agent sends one or two queries per kind of data and 500 agents, not 
 
 One host for the master is enough for the services of the whole cluster. To monitor the workers as well, create a host per worker with a rule that has the master as *API address* and the name of the worker as *Cluster node*. Workers of Wazuh 5.0 have no API of their own. These hosts get only the services of their node; *Wazuh Manager* is CRIT if the node is not connected. On the host of the master, set the expected number of nodes in the rule for *Wazuh Cluster*: a stopped worker simply disappears from the list of Wazuh.
 
+### Slowly changing data
+
+Not everything is queried in every run. Until the next query, the services show the last data, and Checkmk shows its age. Both intervals can be set in the rule, 0 queries everything in every run.
+
+| Data | Default |
+|------|---------|
+| Status of agents, daemons and cluster, logs, tasks, alerts | every run |
+| Vulnerabilities | 15 minutes |
+| SCA, syscheck, TLS certificate, outdated agents, ruleset | 1 hour |
+
+- After an update of a host, *Wazuh Vulnerabilities* therefore follows up to 15 minutes later than Wazuh.
+- A new agent is queried at once. As long as Wazuh has no scan of it, the query is repeated every 5 minutes.
+- If a query fails, the services keep the last data, *Wazuh API* reports the error and the query is repeated in the next run. If that lasts, Checkmk marks the services as stale.
+
 ### Many agents
 
-SCA and syscheck take one query each per active agent. The Wazuh API allows 300 queries per minute by default (`max_request_per_minute`), enough for about 140 agents with both options. When the limit is reached, the remaining agents get no SCA and syscheck data and the service *Wazuh API* reports it. Raise the limit in Wazuh, or give the special agent a longer check interval.
+On 4.14, SCA and syscheck take one query each per active agent. The Wazuh API allows 300 queries per minute by default (`max_request_per_minute`), for all its users together. The special agent therefore sends at most 100 of these queries per run, the oldest data first. With one run per minute, that is enough for about 3000 agents with both options; after the setup it takes some minutes until all hosts have data. With an interval of 0 there is no such limit: when the API refuses more queries, the remaining agents get no data and the service *Wazuh API* reports it.
 
 Checkmk stops a special agent after 60 seconds. The agent therefore sends no more queries after 50 seconds: the services that got data keep it, and the service *Wazuh API* reports what is missing.
 
@@ -127,7 +142,8 @@ The name of the agent in lower case; everything but letters, digits and `-` beco
 
 ```bash
 ~/local/lib/python3/cmk_addons/plugins/wazuh/libexec/agent_wazuh \
-    --hostname <ADDRESS> --username <USER> --password '<PASSWORD>' --no-cert-check
+    --hostname <ADDRESS> --username <USER> --password '<PASSWORD>' --no-cert-check \
+    --vulnerabilities-interval 0 --scans-interval 0    # do not use stored data
 cmk --debug -vI <hostname>
 ```
 

@@ -50,6 +50,12 @@ INDEXER_OPTIONS = (
 )
 
 
+@pytest.fixture(autouse=True)
+def _no_storage(monkeypatch):
+    """The shell of a site user has the storage of the site, tests must not use it."""
+    monkeypatch.delenv("SERVER_SIDE_PROGRAM_STORAGE_PATH", raising=False)
+
+
 @pytest.fixture(scope="session")
 def agent():
     """The special agent script, imported as a module (it has no .py extension)."""

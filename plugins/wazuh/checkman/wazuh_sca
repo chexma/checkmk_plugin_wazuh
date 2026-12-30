@@ -7,7 +7,7 @@ description:
  This check shows the result of a Security Configuration Assessment policy of a
  Wazuh agent. Levels can be set for the score and the number of failed checks.
  There are none by default: a freshly installed system fails hundreds of checks
- of a CIS benchmark.
+ of a CIS benchmark. The results are queried once per hour by default.
 
  Wazuh 5.0 has the results only in the indexer, which has to be configured in the
  rule of the special agent.

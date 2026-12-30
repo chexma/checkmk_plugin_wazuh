@@ -6,7 +6,8 @@ distribution: Andre Eckstein & Elvis Ibrahimi
 description:
  This check monitors the age of the last file integrity scan of a Wazuh 4.x
  agent. Levels can be configured, they also apply to the duration of a running
- scan. It is {WARN} if there has been no scan yet.
+ scan. It is {WARN} if there has been no scan yet. Wazuh is queried once per hour
+ by default, every 5 minutes as long as there is no finished scan.
  Wazuh 5.0 has no API for this.
 
 discovery:

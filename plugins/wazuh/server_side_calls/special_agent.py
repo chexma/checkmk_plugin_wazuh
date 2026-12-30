@@ -13,6 +13,7 @@ from cmk.server_side_calls.v1 import (
 )
 
 VALUES = ("port", "username", "node", "timeout")
+INTERVALS = ("vulnerabilities_interval", "scans_interval")
 FLAGS = (
     "no_cert_check",
     "piggyback_agents",
@@ -39,6 +40,9 @@ def _agent_arguments(
     args = [f"--hostname={_address(params, host_config)}", "--password-id", params["password"]]
     args += [f"--{name}={params[name]}" for name in VALUES if name in params]
     args += [f"--{name.replace('_', '-')}" for name in FLAGS if params.get(name)]
+    args += [
+        f"--{name.replace('_', '-')}={int(params[name])}" for name in INTERVALS if name in params
+    ]
     if indexer := params.get("indexer"):
         args += ["--indexer-password-id", indexer["password"]]
         args += [

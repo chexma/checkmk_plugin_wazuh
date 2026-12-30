@@ -15,8 +15,8 @@ import json
 import re
 import sys
 import time
-from collections.abc import Callable, Iterator
-from typing import Any
+from collections.abc import Callable, Collection, Iterator
+from typing import Any, NamedTuple
 from urllib.parse import quote
 
 import requests
@@ -25,14 +25,14 @@ from requests.auth import AuthBase, HTTPBasicAuth
 
 try:  # Checkmk 3.0, the *_unstable names are removed in 3.1
     from cmk.password_store.v1 import Secret, parser_add_secret_option, resolve_secret_option
-    from cmk.server_side_programs.v1 import report_agent_crashes
+    from cmk.server_side_programs.v1 import Storage, report_agent_crashes
 except ImportError:  # Checkmk 2.5
     from cmk.password_store.v1_unstable import (
         Secret,
         parser_add_secret_option,
         resolve_secret_option,
     )
-    from cmk.server_side_programs.v1_unstable import report_agent_crashes
+    from cmk.server_side_programs.v1_unstable import Storage, report_agent_crashes
 
 VERSION = "1.1.0"  # of the package, for crash reports
 SUPPORTED_MAJOR_VERSIONS = (4, 5)
@@ -44,6 +44,13 @@ INDEXER_PAUSES = (1, 2)  # seconds before a query is repeated
 TIMEOUT_AFTER_TIMEOUT = 5
 MAX_TIMEOUTS = 2
 MAX_RUNTIME = 50  # seconds for all requests; many slow answers add up as well
+# Seconds until slowly changing data is queried again. Wazuh sends the package
+# lists hourly at most and repeats SCA and syscheck every 12 hours by default.
+VULNERABILITIES_INTERVAL = 900
+SCANS_INTERVAL = 3600
+NOTHING_YET_INTERVAL = 300  # the first scan of a new agent is finished soon
+# Per run. The API allows 300 queries per minute, for all its users together
+MAX_DETAIL_QUERIES = 100
 
 
 class WazuhError(Exception):
@@ -657,12 +664,132 @@ def piggyback_names(agents: list[dict[str, Any]]) -> dict[str, str]:
 
 
 # ---------------------------------------------------------------------------
+# Data that is not queried in every run
+# ---------------------------------------------------------------------------
+
+
+class Entry(NamedTuple):
+    time: int
+    data: Any  # None: Wazuh has nothing
+    failed: bool = False  # the last query failed, the data is that of an earlier one
+    fresh: bool = False  # queried in this run
+
+
+class Cache:
+    """The data of the sections, by kind and by agent (or "" if there is only one).
+
+    Everything goes through here. Kinds with an interval of 0, and all kinds if
+    Checkmk provides no storage, are neither read from the storage nor written to it.
+    """
+
+    def __init__(
+        self, storage: Storage, key: str, fingerprint: list[Any], intervals: dict[str, int]
+    ) -> None:
+        self._storage: Storage | None = storage
+        self._key = key
+        self._fingerprint = fingerprint  # data of another version or user is of no use
+        self._intervals = intervals
+        self._entries: dict[str, dict[str, Entry]] = {}
+        try:
+            self._entries = self._load(storage.read(key, ""))
+        except RuntimeError:  # not called by Checkmk
+            self._storage = None
+        except (AttributeError, KeyError, TypeError, ValueError):
+            pass  # nothing stored yet, or damaged
+
+    def _load(self, raw: str) -> dict[str, dict[str, Entry]]:
+        content = json.loads(raw)
+        if content["fingerprint"] != self._fingerprint:
+            return {}
+        return {
+            kind: {
+                key: Entry(int(timestamp), data, bool(failed))
+                for key, (timestamp, data, failed) in entries.items()
+            }
+            for kind, entries in content["entries"].items()
+            if self.interval(kind)
+        }
+
+    def save(self) -> None:
+        if not self._storage:
+            return
+        entries = {
+            kind: {key: entry[:3] for key, entry in by_key.items()}
+            for kind, by_key in self._entries.items()
+            if self.interval(kind)
+        }
+        content = json.dumps({"fingerprint": self._fingerprint, "entries": entries})
+        try:
+            self._storage.write(self._key, content)
+        except (OSError, ValueError) as exc:
+            raise WazuhError(f"cannot store the data for the next run: {exc}") from exc
+
+    def interval(self, kind: str) -> int:
+        return self._intervals.get(kind, self._intervals["scans"]) if self._storage else 0
+
+    def get(self, kind: str, key: str = "") -> Entry | None:
+        return self._entries.get(kind, {}).get(key)
+
+    def put(self, kind: str, key: str, data: Any, failed: bool = False) -> None:
+        self._entries.setdefault(kind, {})[key] = Entry(int(time.time()), data, failed, True)
+
+    def fail(self, kind: str, key: str = "") -> None:
+        old = self.get(kind, key) or Entry(0, None)
+        self._entries.setdefault(kind, {})[key] = old._replace(failed=True)
+
+    def keep(self, kind: str, keys: Collection[str]) -> None:
+        """Forget all others."""
+        entries = self._entries.get(kind, {})
+        self._entries[kind] = {key: entry for key, entry in entries.items() if key in keys}
+
+    @staticmethod
+    def _nothing_yet(kind: str, data: Any) -> bool:
+        return (
+            data is None
+            or (kind == "vulnerabilities" and not data["scanned"])
+            or (kind == "syscheck" and not data.get("end"))
+        )
+
+    def is_due(self, kind: str, key: str = "") -> bool:
+        entry = self.get(kind, key)
+        if entry is None or entry.failed:
+            return True
+        interval = self.interval(kind)
+        if self._nothing_yet(kind, entry.data):
+            interval = min(interval, NOTHING_YET_INTERVAL)
+        return not 0 <= time.time() - entry.time < interval
+
+    def due(self, kind: str, keys: list[str]) -> list[str]:
+        """What to ask in one query: all, unless only new ones or ones without data are due."""
+        due = [key for key in keys if self.is_due(kind, key)]
+        for key in due:
+            entry = self.get(kind, key)
+            if entry and not self._nothing_yet(kind, entry.data):
+                return keys
+        return due
+
+    def priority(self, kind: str, key: str) -> tuple[bool, int]:
+        """The oldest first. Agents that always fail must not take the place of others."""
+        entry = self.get(kind, key) or Entry(0, None)
+        return entry.failed, entry.time
+
+    def write_section(self, kind: str, key: str = "") -> None:
+        entry = self.get(kind, key)
+        if not entry or entry.data is None:
+            return
+        # Checkmk shows this age, and marks the service stale if the data gets too old
+        cached = None if entry.fresh else (entry.time, self.interval(kind) + 60)
+        write_section(kind, entry.data, cached)
+
+
+# ---------------------------------------------------------------------------
 # Collection and output
 # ---------------------------------------------------------------------------
 
 
-def write_section(name: str, data: Any) -> None:
-    print(f"<<<wazuh_{name}:sep(0)>>>")
+def write_section(name: str, data: Any, cached: tuple[int, int] | None = None) -> None:
+    option = f":cached({cached[0]},{cached[1]})" if cached else ""
+    print(f"<<<wazuh_{name}{option}:sep(0)>>>")
     print(json.dumps(data))
 
 
@@ -697,9 +824,41 @@ class Collector:
         if (data := self._try(endpoint, func)) is not None:
             write_section(name, data)
 
+    def _slow_section(self, name: str, endpoint: str, func: Callable[[], Any]) -> None:
+        """A section that is not queried in every run."""
+        if self.cache.is_due(name):
+            errors = len(self.client.partial_errors)
+            if (data := self._try(endpoint, func)) is not None:
+                # Partly failed: ask again, so that the error is reported in every run
+                self.cache.put(name, "", data, len(self.client.partial_errors) > errors)
+            else:
+                self.cache.fail(name)
+        self.cache.write_section(name)
+
+    def _open_cache(self, api_version: str) -> Cache:
+        args = self.args
+        return Cache(
+            Storage("wazuh", args.hostname),
+            f"data-{args.port}-{args.node}",
+            [
+                VERSION,
+                api_version,
+                args.username,
+                args.indexer_address,
+                args.indexer_port,
+                args.indexer_username,
+            ],
+            {
+                "alerts": 0,
+                "vulnerabilities": args.vulnerabilities_interval,
+                "scans": args.scans_interval,
+            },
+        )
+
     def run(self) -> None:
         api = self.client.data("/")
         self.major = parse_major(str(api.get("api_version", "")))
+        self.cache = self._open_cache(str(api["api_version"]))
 
         cluster = self._try("/cluster/status", lambda: self.client.data("/cluster/status")) or {}
         # 5.0 has no 'enabled': every manager is a cluster node
@@ -731,6 +890,7 @@ class Collector:
             piggyback = self.args.piggyback_agents or self.args.piggyback_all_agents
             if piggyback and self.may_read_agents:
                 self._try("/agents", self._piggyback)
+        self._try("storage of Checkmk", self.cache.save)
 
         write_section(
             "api",
@@ -771,7 +931,7 @@ class Collector:
         )
         if self.major >= 5:
             path_tls = f"{base}/daemons/remoted/tls"
-            self._section("tls", path_tls, lambda: self.client.first(path_tls))
+            self._slow_section("tls", path_tls, lambda: self.client.first(path_tls))
 
     def _is_disconnected(self, node: str) -> bool:
         """True only if the cluster says so, not if the query itself fails."""
@@ -810,9 +970,9 @@ class Collector:
         client = self.client
         self._section("agents", "/agents/summary/status", self._agents)
         if self.may_read_agents:
-            self._section("agents_outdated", "/agents/outdated", self._outdated)
+            self._slow_section("agents_outdated", "/agents/outdated", self._outdated)
         if self.major < 5:
-            self._section(
+            self._slow_section(
                 "ruleset",
                 "/rules, /decoders",
                 lambda: {
@@ -850,65 +1010,93 @@ class Collector:
         if not self.args.piggyback_all_agents:
             agents = [a for a in agents if a.get("status") != "active"]
         from_indexer = self._from_indexer(agents)
-        details = []
-        if self.major < 5 and self.args.piggyback_sca:
-            details.append(("sca", "/sca/{}"))
-        if self.major < 5 and self.args.piggyback_syscheck:
-            details.append(("syscheck", "/syscheck/{}/last_scan"))
-        failed: dict[str, list[str]] = {}
-        stopped, last_endpoint = False, ""
-
+        from_api = self._from_api(agents)
         for agent in agents:
-            active = agent.get("status") == "active"
             data = self._agent(agent)  # may fail: not inside the piggyback block
             print(f"<<<<{names[agent['id']]}>>>>")
             write_section("agent", data)
-            for section, by_name in from_indexer.items():
-                if agent.get("name") in by_name:
-                    write_section(section, by_name[agent["name"]])
-            for section, path in details if active and not stopped else ():
-                try:
-                    items = self.client.items(path.format(agent["id"]))
-                except WazuhError as exc:
-                    last_endpoint = path.format("{agent_id}")
-                    failed.setdefault(last_endpoint, []).append(str(exc))
-                    if isinstance(exc, (LoginRefused, RateLimited, NoAnswer)):
-                        stopped = True
-                        break
-                    continue
-                if items:
-                    write_section(section, {"policies": items} if section == "sca" else items[0])
+            for kind in from_indexer:
+                self.cache.write_section(kind, agent.get("name") or "")
+            for kind in from_api if agent.get("status") == "active" else ():
+                self.cache.write_section(kind, self._key(agent))
             print("<<<<>>>>")
 
+    @staticmethod
+    def _key(agent: dict[str, Any]) -> str:
+        return f"{agent['id']} {agent.get('name') or ''}"
+
+    def _from_api(self, agents: list[dict[str, Any]]) -> list[str]:
+        """Data that 4.x has only per agent. Returns the names of the sections."""
+        paths = {}
+        if self.major < 5 and self.args.piggyback_sca:
+            paths["sca"] = "/sca/{}"
+        if self.major < 5 and self.args.piggyback_syscheck:
+            paths["syscheck"] = "/syscheck/{}/last_scan"
+        for kind in paths:
+            self.cache.keep(kind, {self._key(agent) for agent in agents})
+        queries = [
+            (kind, self._key(agent), agent["id"])
+            for agent in agents
+            if agent.get("status") == "active"
+            for kind in paths
+            if self.cache.is_due(kind, self._key(agent))
+        ]
+        queries.sort(key=lambda query: self.cache.priority(*query[:2]))
+        if self.cache.interval("scans"):  # the next run continues
+            queries = queries[:MAX_DETAIL_QUERIES]
+
+        failed: dict[str, list[str]] = {}
+        stopped_at = ""
+        for kind, key, agent_id in queries:
+            try:
+                items = self.client.items(paths[kind].format(agent_id))
+            except WazuhError as exc:
+                self.cache.fail(kind, key)
+                endpoint = paths[kind].format("{agent_id}")
+                failed.setdefault(endpoint, []).append(str(exc))
+                if isinstance(exc, (LoginRefused, RateLimited, NoAnswer)):
+                    stopped_at = endpoint
+                    break
+                continue
+            data = {"policies": items} if kind == "sca" else items[0] if items else None
+            self.cache.put(kind, key, data if items else None)
+
         for endpoint, messages in failed.items():
-            if stopped and endpoint == last_endpoint:
+            if endpoint == stopped_at:
                 text = f"{messages[-1]}, no more details for the remaining agents"
             else:
                 text = f"{len(messages)} agent(s), first error: {messages[0]}"
             self.errors.append({"endpoint": endpoint, "error": text})
+        return list(paths)
 
-    def _from_indexer(self, agents: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-        """Section name -> agent name -> data, for all agents that have ever sent data."""
+    def _from_indexer(self, agents: list[dict[str, Any]]) -> list[str]:
+        """Data of all agents that have ever sent any. Returns the names of the sections."""
         names = [
             a["name"]
             for a in agents
             if a.get("name") and a.get("status") in ("active", "disconnected")
         ]
-        if not self.indexer or not names:
-            return {}
+        if not self.indexer:
+            return []
         queries = IndexerQueries(self.indexer, self.major)
-        wanted: dict[str, Callable[[], Any]] = {
-            "vulnerabilities": lambda: self._vulnerabilities(queries, names),
-            "alerts": lambda: queries.alerts(names),
+        wanted: dict[str, Callable[[list[str]], dict[str, Any]]] = {
+            "vulnerabilities": lambda due: self._vulnerabilities(queries, due),
+            "alerts": queries.alerts,
         }
-        if self.major >= 5:  # the server API of 4.x has it, see 'details'
-            wanted["sca"] = lambda: queries.sca(names)
-        return {
-            kind: data
-            for kind, func in wanted.items()
-            if kind in self.args.indexer_data
-            and (data := self._try(f"indexer, {kind}", func)) is not None
-        }
+        if self.major >= 5:  # the server API of 4.x has it, see _from_api
+            wanted["sca"] = queries.sca
+        kinds = [kind for kind in wanted if kind in self.args.indexer_data]
+        for kind in kinds:
+            self.cache.keep(kind, set(names))
+            if not (due := self.cache.due(kind, names)):
+                continue
+            data = self._try(f"indexer, {kind}", lambda: wanted[kind](due))
+            for name in due:
+                if data is None:
+                    self.cache.fail(kind, name)
+                else:
+                    self.cache.put(kind, name, data.get(name))
+        return kinds
 
     def _vulnerabilities(self, queries: IndexerQueries, names: list[str]) -> dict[str, Any]:
         if self.major >= 5:
@@ -985,6 +1173,19 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
         choices=INDEXER_DATA,
         default=[],
         help="piggyback data from the indexer, can be repeated",
+    )
+    parser.add_argument(
+        "--vulnerabilities-interval",
+        type=int,
+        default=VULNERABILITIES_INTERVAL,
+        help="seconds until vulnerabilities are queried again, 0: in every run (default: 900)",
+    )
+    parser.add_argument(
+        "--scans-interval",
+        type=int,
+        default=SCANS_INTERVAL,
+        help="the same for SCA, syscheck, TLS certificate, outdated agents and ruleset "
+        "(default: 3600)",
     )
     parser.add_argument("--debug", action="store_true", help="show tracebacks")
     return parser.parse_args(argv)

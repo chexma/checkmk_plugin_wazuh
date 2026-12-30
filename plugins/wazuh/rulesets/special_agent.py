@@ -13,6 +13,8 @@ from cmk.rulesets.v1.form_specs import (
     MultipleChoiceElement,
     Password,
     String,
+    TimeMagnitude,
+    TimeSpan,
     migrate_to_password,
     validators,
 )
@@ -24,6 +26,19 @@ _ADDRESS = (
         Message("Enter only the host name or IP address, without https://"),
     ),
 )
+
+
+def _interval(title, help_text, default):
+    return DictElement(
+        required=False,
+        parameter_form=TimeSpan(
+            title=title,
+            help_text=help_text,
+            displayed_magnitudes=(TimeMagnitude.HOUR, TimeMagnitude.MINUTE),
+            prefill=DefaultValue(default),
+            custom_validate=(validators.NumberInRange(min_value=0, max_value=86400),),
+        ),
+    )
 
 
 def _indexer():
@@ -214,9 +229,9 @@ def _formspec():
                         "Creates per-policy services on piggyback hosts. "
                         "Only active agents have this data, so this needs the option "
                         "<i>Include active agents in piggyback</i>. "
-                        "This takes one query per active agent. The API allows "
-                        "300 queries per minute by default; raise "
-                        "<tt>max_request_per_minute</tt> in Wazuh for more than about 140 agents."
+                        "This takes one query per active agent and hour. At most 100 are sent "
+                        "per run, so in large environments it takes some minutes until all "
+                        "hosts have data."
                     ),
                     prefill=DefaultValue(False),
                 ),
@@ -230,14 +245,33 @@ def _formspec():
                         "for each agent and include in piggyback data. "
                         "Only active agents have this data, so this needs the option "
                         "<i>Include active agents in piggyback</i>. "
-                        "This takes one query per active agent. The API allows "
-                        "300 queries per minute by default; raise "
-                        "<tt>max_request_per_minute</tt> in Wazuh for more than about 140 agents."
+                        "This takes one query per active agent and hour. At most 100 are sent "
+                        "per run, so in large environments it takes some minutes until all "
+                        "hosts have data."
                     ),
                     prefill=DefaultValue(False),
                 ),
             ),
             "indexer": DictElement(required=False, parameter_form=_indexer()),
+            "vulnerabilities_interval": _interval(
+                Title("Query vulnerabilities every"),
+                Help(
+                    "Until then, the last data is used and Checkmk shows its age. The default is "
+                    "15 minutes. Wazuh gets the package lists of the agents only once per hour. "
+                    "0 queries them in every run."
+                ),
+                900.0,
+            ),
+            "scans_interval": _interval(
+                Title("Query SCA, syscheck and other slowly changing data every"),
+                Help(
+                    "Until then, the last data is used and Checkmk shows its age. The default is "
+                    "1 hour. This also applies to the TLS certificate, the outdated agents and "
+                    "the ruleset. Wazuh repeats SCA and syscheck only every 12 hours by default. "
+                    "0 queries them in every run."
+                ),
+                3600.0,
+            ),
         },
     )
 
