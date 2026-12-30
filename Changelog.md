@@ -1,6 +1,6 @@
 # CHANGELOG
 
-- **Unreleased** - Fewer queries, fewer false alarms, found on real servers
+- **1.1.1** - 30.12.2026 - Fewer queries, fewer false alarms, found on real servers
   - Slowly changing data is not queried in every run any more: vulnerabilities every 15 minutes; SCA, syscheck, TLS certificate, outdated agents and ruleset every hour. Checkmk shows the age of the data. Two new options in the rule set the intervals, 0 queries everything in every run as before
   - SCA and syscheck on Wazuh 4.14: at most 100 queries per run, spread over several runs. Before, the request limit of the API was reached with about 140 agents
   - If one of these queries fails, the services keep the last data instead of losing it; Wazuh API reports the error
